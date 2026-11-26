@@ -143,7 +143,7 @@ export async function GET(req: NextRequest) {
 
     // مراجعان تکرارشونده — داخل دیتابیس (اسکوپ‌شده)
     const repeatConds = ["e.\`status\` = 'تایید نهایی'"];
-    const repeatArgs: unknown[] = [...SA];
+    const repeatArgs: unknown[] = [];
     if (scoped) { const b2 = eventScopeBare(acc, "e"); repeatConds.push(b2.sql); repeatArgs.push(...b2.args); }
     if (centerId) { repeatConds.push("e.\`centerId\` = ?"); repeatArgs.push(centerId); }
     const RC = repeatConds.join(" AND ");
