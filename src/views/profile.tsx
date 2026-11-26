@@ -63,6 +63,12 @@ export function ProfileView({ user, refreshMe }: ProfileProps) {
     <div>
       <PageHeader title="پروفایل من" subtitle="اطلاعات حساب و نشست‌های ورود" icon={<UserRound className="h-5 w-5" />} />
 
+      {detail.error && (
+        <div role="alert" className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-destructive/30 p-3 text-sm">
+          <span>خواندن اطلاعات پروفایل ممکن نشد.</span>
+          <Button variant="outline" size="sm" onClick={detail.refetch}>تلاش دوباره</Button>
+        </div>
+      )}
       <div className="grid gap-4 lg:grid-cols-3">
         <SectionCard className="lg:col-span-1">
           <div className="flex flex-col items-center pb-4 text-center">

@@ -143,12 +143,12 @@ export const ADMIN_TITLE_RE = /مدیر|ادمین|admin|superuser/i;
 export const SCOPED_MANAGER_TITLE_RE = /مدیر\s*(استان|کلینیک|مرکز)|ناظر\s*استان/;
 
 /** نقش‌های همیشه‌کامل — بدون نیاز به ماتریس */
-export const FULL_ACCESS_ROLES = ["مدیر سامانه", "مدیر سیستم", "مدیر کل", "admin", "Administrator"];
+export const FULL_ACCESS_ROLES = ["مدیر سامانه", "مدیر سیستم", "مدیر کل", "مدیر کشور", "admin", "Administrator"];
 
 /** تطبیق دقیق عنوان نقش با فهرست نقش‌های همیشه‌کامل (نسخهٔ ۶.۱۰)
  *  «مدیر کلینیک» نباید با «مدیر کل» تطبیق کند — پس از تطبیق باید مرز واژه باشد. */
 export function isFullAccessTitle(title: string | null | undefined): boolean {
-  const norm = (title ?? "").replace(/\u200c/g, " ").trim();
+  const norm = (title ?? "").replace(/[يى]/g, "ی").replace(/[\s\u200c]+/g, " ").trim();
   if (!norm) return false;
   return FULL_ACCESS_ROLES.some((role) => role.toLowerCase() === norm.toLowerCase());
 }
