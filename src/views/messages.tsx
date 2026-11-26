@@ -62,9 +62,14 @@ export function MessagesView() {
         subtitle={`${faNum(data?.unread ?? 0)} پیام خوانده‌نشده`}
         icon={<Mail className="h-5 w-5" />}
         actions={
-          <Button className="gap-1.5" size="sm" onClick={() => setOpen(true)}>
-            <SendHorizonal className="h-4 w-4" /> پیام جدید
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline" size="sm">
+              <a href="/api/rose">پیام‌رسان رز</a>
+            </Button>
+            <Button className="gap-1.5" size="sm" onClick={() => setOpen(true)}>
+              <SendHorizonal className="h-4 w-4" /> پیام جدید
+            </Button>
+          </div>
         }
       />
 

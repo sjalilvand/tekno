@@ -98,7 +98,7 @@ export function sessionCookieOptions() {
   return {
     httpOnly: true,
     sameSite: "lax" as const,
-    secure: false,
+    secure: process.env.AUTH_SECURE_COOKIE === "1",
     path: "/",
     maxAge: 60 * 60 * 24 * 7,
   };
