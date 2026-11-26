@@ -20,16 +20,17 @@ export function isSqlite(): boolean {
 }
 
 async function mysqlTables(): Promise<SchemaTable[]> {
-  const rows = await db.$queryRawUnsafe<Record<string, unknown>>(
-    `SELECT TABLE_NAME AS t, COLUMN_NAME AS c FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'
-     ORDER BY TABLE_NAME, ORDINAL_POSITION`
+  const rows = await db.$queryRawUnsafe<Record<string, unknown>[]>(
+    `SELECT c.TABLE_NAME AS t, c.COLUMN_NAME AS c FROM information_schema.COLUMNS c
+     JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
+     WHERE c.TABLE_SCHEMA = DATABASE() AND t.TABLE_TYPE = 'BASE TABLE'
+     ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION`
   );
-  const counts = await db.$queryRawUnsafe<Record<string, unknown>>(
+  const counts = await db.$queryRawUnsafe<Record<string, unknown>[]>(
     `SELECT TABLE_NAME AS t, TABLE_ROWS AS n FROM information_schema.TABLES
      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'`
   );
-  const countMap = new Map(counts.map((r) => [String(r.t), Number(r.n)]));
+  const countMap = new Map(counts.map((r) => [String(r.t), Number(r.n)] as const));
   const map = new Map<string, string[]>();
   for (const r of rows) {
     const t = String(r.t);
@@ -42,14 +43,14 @@ async function mysqlTables(): Promise<SchemaTable[]> {
 }
 
 async function sqliteTables(): Promise<SchemaTable[]> {
-  const rows = await db.$queryRawUnsafe<Record<string, unknown>>(
+  const rows = await db.$queryRawUnsafe<Record<string, unknown>[]>(
     `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_prisma%' ORDER BY name`
   );
   const out: SchemaTable[] = [];
   for (const r of rows) {
     const name = String(r.name);
     try {
-      const cols = await db.$queryRawUnsafe<Record<string, unknown>>(`PRAGMA table_info(\`${name}\`)`);
+      const cols = await db.$queryRawUnsafe<Record<string, unknown>[]>(`PRAGMA table_info(\`${name}\`)`);
       out.push({ name, columns: cols.map((c) => String(c.name)), label: null, rowCount: null });
     } catch { /* skip */ }
   }

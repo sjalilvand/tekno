@@ -30,7 +30,7 @@ export function SmsView() {
 
   const meta = useQuery<{ roles: { id: number; title: string }[]; provinces: { id: number; title: string }[] }>(() => api("/api/meta"), []);
   const { data, loading, refetch } = useQuery<{
-    total: number; totalPages: number; sms: SmsRow[];
+    total: number; page: number; totalPages: number; sms: SmsRow[];
     statusAgg: { status: string; count: number }[];
   }>(() => api(`/api/sms?q=${encodeURIComponent(q)}&status=${status}&page=${page}`), [q, status, page]);
 

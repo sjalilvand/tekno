@@ -158,3 +158,21 @@ cd D:\Projects\rahe_zendegi
 - **رفع خرابی لیبل‌های فارسی در نمودارهای BPMN** — با محیط راست‌به‌چپ، اندازه‌گیری متن در Chrome مقدار منفی می‌داد؛ با helper-svg جهانی LTR رفع شد.
 
 | مشکل | راه‌حل |
+
+## به‌روزرسانی نصب موجود در ویندوز
+
+برای جلوگیری از تغییر تنظیمات نصب موجود، گزینهٔ `-SafeUpdate` از `.env` همان نصب، موتور پایگاه داده و پورت را می‌خواند. Prisma ساختار را همگام می‌کند و اگر به تأیید از دست رفتن داده نیاز داشته باشد، به‌روزرسانی متوقف می‌شود. این مسیر به Node.js 22 یا جدیدتر نیاز دارد.
+
+```powershell
+$updater = Join-Path $env:TEMP 'tekno-update.ps1'
+Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/sjalilvand/tekno/main/deploy.ps1' -OutFile $updater -ErrorAction Stop
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File $updater -Mode update -SafeUpdate -InstallDir 'C:\rahe_zendegi\app' -DataDir 'C:\rahe_zendegi\data'
+```
+
+## آزمون بازیابی پشتیبان MySQL
+
+با Docker در حالت Linux containers، دستور زیر پشتیبان را داخل یک MySQL موقت و ایزوله بازیابی می‌کند و تعداد رکوردهای `Users` و `Events` را بررسی می‌کند. اگر نام پایگاه در فایل پشتیبان متفاوت است، آن را با `-Database` مشخص کنید.
+
+```powershell
+pwsh -NoProfile -File 'C:\rahe_zendegi\app\scripts\test-mysql-restore.ps1' -SqlFile 'C:\rahe_zendegi\app2_backup_202611031659.sql' -Database app2
+```

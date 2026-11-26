@@ -60,6 +60,7 @@ export async function welcome(user: ChatUser, scope: Scope): Promise<AssistantRe
   const acute = await countAcute(scope);
   const scopeLabel =
     scope.kind === "all" ? "مدیر سامانه — دسترسی کامل به کل داده‌ها"
+    : scope.access.scope.departments?.length ? "مدیر اداره — جلسات مراکز وابسته"
     : scope.kind === "center" ? "مدیر مرکز — جلسات مراکز تحت مدیریت شما"
     : scope.kind === "province" ? "مدیر استان — جلسات استان‌های مجاز"
     : scope.kind === "consultant" ? "مشاور — جلسات و مراجعان شما"
@@ -484,6 +485,29 @@ function detectIntent(q: string, hasNameLike: boolean): Intent {
 // ================================================================= پاسخ اصلی
 export async function askAssistant(question: string, user: ChatUser, scope: Scope): Promise<AssistantReply> {
   const q = normalize(question);
+  if (/^آزمون پرس و ?جو(?: |$)|^آزمون پرسوجو(?: |$)|^آزمون کوئری(?: |$)/.test(q)) {
+    if (!(hasModuleAccess(scope.access, "reports") || hasModuleAccess(scope.access, "events"))) {
+      return { text: "دسترسی به آزمون گزارش جلسات برای این نقش فعال نیست." };
+    }
+    const match = q.match(/(?:پرس و ?جو|پرسوجو|کوئری) جلسات(?: (\d{1,3}) روز)?$/);
+    if (!match) return { text: "برای پیش‌نمایش گزارش بنویسید «آزمون پرس‌وجو جلسات ۳۰ روز»." };
+    const days = Number(match[1] ?? 30);
+    if (days < 1 || days > 365) return { text: "بازه باید بین ۱ تا ۳۶۵ روز باشد." };
+    const rows = await db.event.groupBy({
+      by: ["status"],
+      where: eventWhere(scope, { startDate: { gte: new Date(Date.now() - days * 86400000) } }),
+      _count: { _all: true },
+      orderBy: { status: "asc" },
+      take: 30,
+    });
+    return {
+      text: `پیش‌نمایش گزارش جلسات در ${fa(days)} روز گذشته`,
+      payload: {
+        table: { columns: ["وضعیت", "تعداد"], rows: rows.map((row) => [row.status, fa(row._count._all)]) },
+        chart: { type: "bar", title: "جلسات بر اساس وضعیت", data: rows.map((row) => ({ name: row.status, value: row._count._all })) },
+      },
+    };
+  }
 
   // عبارت باقی‌مانده برای جستجوی متقاضی — حذف کلمات پرسشی
   const stopWords = new Set(["کارتابل", "متقاضی", "پرونده", "مراجع", "جستجو", "بگرد", "دنبال",

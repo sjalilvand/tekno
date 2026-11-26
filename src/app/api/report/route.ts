@@ -1061,9 +1061,9 @@ async function reportGroupEvents(ctx: Ctx) {
       gids.length ? db.group.findMany({ where: { id: { in: gids } }, select: { id: true, title: true } }) : [],
     ]);
     return {
-      a: new Map<number, string>(us.map((u) => [u.id, `${u.name ?? ""} ${u.family ?? ""}`.trim()])),
-      c: new Map<number, string>(cs.map((x) => [x.id, x.title])),
-      g: new Map<number, string>(gs.map((x) => [x.id, x.title])),
+      a: new Map<number, string>(us.map((u) => [u.id, `${u.name ?? ""} ${u.family ?? ""}`.trim()] as const)),
+      c: new Map<number, string>(cs.map((x) => [x.id, x.title] as const)),
+      g: new Map<number, string>(gs.map((x) => [x.id, x.title] as const)),
     };
   };
 
@@ -1229,7 +1229,7 @@ async function reportTaxes(ctx: Ctx) {
     else if (ctx.acc.scope.kind === "province" && ctx.acc.scope.provinces.length) {
       const us = await db.user.findMany({ where: { provinceId: { in: ctx.acc.scope.provinces } }, select: { id: true } });
       where.userId = { in: us.map((u) => Number(u.id)) };
-    } else if (ctx.acc.scope.kind === "center" && ctx.acc.scope.centers.length) {
+    } else if (ctx.acc.scope.kind === "center") {
       const us = await db.user.findMany({ where: { eventsAsAcceptor: { some: { centerId: { in: ctx.acc.scope.centers } } } }, select: { id: true } });
       where.userId = { in: us.map((u) => Number(u.id)) };
     }
@@ -1260,7 +1260,9 @@ async function reportTaxes(ctx: Ctx) {
       else if (ctx.acc.scope.kind === "province" && ctx.acc.scope.provinces.length) {
         parts.push("t.`userId` IN (SELECT u2.`id` FROM `Users` u2 WHERE u2.`provinceId` IN (" + ctx.acc.scope.provinces.map(() => "?").join(",") + "))");
         args.push(...ctx.acc.scope.provinces);
-      } else if (ctx.acc.scope.kind === "center" && ctx.acc.scope.centers.length) {
+      } else if (ctx.acc.scope.kind === "center" && !ctx.acc.scope.centers.length) {
+        parts.push("1=0");
+      } else if (ctx.acc.scope.kind === "center") {
         parts.push("t.`userId` IN (SELECT e2.`acceptorId` FROM `Events` e2 WHERE e2.`centerId` IN (" + ctx.acc.scope.centers.map(() => "?").join(",") + "))");
         args.push(...ctx.acc.scope.centers);
       }
@@ -1414,8 +1416,8 @@ async function reportReserveRequests(ctx: Ctx) {
       cids.length ? db.center.findMany({ where: { id: { in: cids } }, select: { id: true, title: true } }) : [],
     ]);
     return {
-      p: new Map<number, string>(ps.map((x) => [x.id, x.title])),
-      c: new Map<number, string>(cs.map((x) => [x.id, x.title])),
+      p: new Map<number, string>(ps.map((x) => [x.id, x.title] as const)),
+      c: new Map<number, string>(cs.map((x) => [x.id, x.title] as const)),
     };
   };
 

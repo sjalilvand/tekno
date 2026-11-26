@@ -18,10 +18,9 @@ export async function GET(req: NextRequest) {
   const dmmf = Prisma.dmmf.datamodel.models;
   const dmmfByName = new Map(dmmf.map((m) => [m.name, m]));
 
-  const tables = [];
-  for (const t of TABLE_META) {
+  const tables = TABLE_META.flatMap((t) => {
     const dm = dmmfByName.get(t.model);
-    if (!dm) continue; // مدل در اسکیما نیست — نادیده
+    if (!dm) return []; // مدل در اسکیما نیست — نادیده
     const hidden = new Set(HIDDEN_FIELDS[t.model] ?? []);
     const fields = dm.fields
       .filter((f) => f.kind === "scalar" && !hidden.has(f.name))
@@ -31,14 +30,14 @@ export async function GET(req: NextRequest) {
           name: f.name,
           type: f.type,
           // مقدار پیش‌فرض ثابت در dmmf داخل «default» است (hasDefault ست نمی‌شود)
-          required: f.isRequired && !(f.hasDefault || ((f as any).default !== undefined && (f as any).default !== null)),
-          hasDefault: f.hasDefault || ((f as any).default !== undefined && (f as any).default !== null),
+          required: f.isRequired && f.default == null,
+          hasDefault: f.default != null,
           isId: f.isId,
           label: fieldLabel(f.name),
           fk: fk ? { model: fk.model, hasLabel: fk.labelFields.some((lf) => dmmfByName.get(fk.model)?.fields.some((x) => x.name === lf)) } : undefined,
         };
       });
-    tables.push({
+    return [{
       model: t.model,
       table: t.table,
       label: t.label,
@@ -47,8 +46,8 @@ export async function GET(req: NextRequest) {
       idField: dm.fields.find((f) => f.isId)?.name ?? "id",
       idType: dm.fields.find((f) => f.isId)?.type ?? "Int",
       fields,
-    });
-  }
+    }];
+  });
 
   return ok({ tables, total: tables.length });
 }

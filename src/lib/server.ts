@@ -141,6 +141,7 @@ export type AccessInfo = {
 // ------------------------------------------------------------------
 export type DataScope = {
   kind: "all" | "province" | "center" | "self";
+  departments?: number[];
   provinces: number[]; // استان‌های مجاز — مدیر استان
   centers: number[];   // مراکز مجاز — مدیر کلینیک یا کلینیک‌های همکاری مشاور
 };
@@ -160,6 +161,8 @@ async function resolveDataScope(
 
   const provinces = new Set<number>();
   const centers = new Set<number>();
+  const departments = new Set<number>();
+  let hasDepartmentRole = false;
   let hasCenterRole = false; // حداقل یک نقش با دامنهٔ «مرکز»
   let hasProvinceRole = false;
 
@@ -173,6 +176,9 @@ async function resolveDataScope(
       hasProvinceRole = true;
       const pid = (ur as { provinceId?: number | null }).provinceId ?? user.provinceId ?? null;
       if (pid) provinces.add(Number(pid));
+    } else if (ds === "department") {
+      hasDepartmentRole = true;
+      if (ur.departmentId) departments.add(ur.departmentId);
     } else if (ds === "center") {
       hasCenterRole = true;
       const cid = (ur as { centerId?: number | null }).centerId;
@@ -189,6 +195,14 @@ async function resolveDataScope(
     if (!provinces.size && user.provinceId) provinces.add(Number(user.provinceId));
     if (!provinces.size) return SELF_SCOPE; // مدیر استان بدون استان تعیین‌شده — امن‌ترین حالت
     return { kind: "province", provinces: [...provinces], centers: [] };
+  }
+  if (hasDepartmentRole) {
+    const assigned = await db.center.findMany({
+      where: { departmentId: { in: [...departments] } },
+      select: { id: true },
+    });
+    for (const center of assigned) centers.add(center.id);
+    return { kind: "center", provinces: [], centers: [...centers], departments: [...departments] };
   }
   if (hasCenterRole) {
     if (!centers.size && SCOPED_MANAGER_TITLE_RE.test(urs.map(({ role }) => role.title).join(" "))) {
@@ -224,7 +238,7 @@ async function legacyFirstAdminId(): Promise<number | null> {
 
 function hasAdministratorRole(roles: Awaited<ReturnType<typeof activeRolesOf>>) {
   return roles.some(({ role }) => {
-    if (["province", "center", "self"].includes(role.dataScope ?? "")) return false;
+    if (["province", "department", "center", "self"].includes(role.dataScope ?? "")) return false;
     if (SCOPED_MANAGER_TITLE_RE.test(role.title)) return false;
     return isFullAccessTitle(role.title) || Boolean(parseRolePermissions(role.permissions)?.includes("*"));
   });
@@ -248,7 +262,7 @@ export async function resolveAccess(req: NextRequest): Promise<AccessInfo | null
   const urs = await activeRolesOf(user.id);
   const titles = urs.map((ur) => ur.role?.title ?? "");
   const permLists = urs.map(({ role }) => parseRolePermissions(role.permissions)?.filter((permission) =>
-    permission !== "*" && (permission !== SCOPE_ALL || !["province", "center", "self"].includes(role.dataScope ?? ""))
+    permission !== "*" && (permission !== SCOPE_ALL || !["province", "department", "center", "self"].includes(role.dataScope ?? ""))
   ) ?? (
     COUNSELOR_TITLE_RE.test(role.title)
       ? PERM_PRESETS.find((preset) => preset.key === "consultant")?.modules ?? []
@@ -272,7 +286,7 @@ export function eventScopeWhere(acc: AccessInfo): Prisma.EventWhereInput {
   if (acc.seeAllData) return {};
   const s = acc.scope;
   if (s.kind === "province" && s.provinces.length) return { center: { provinceId: { in: s.provinces } } };
-  if (s.kind === "center" && s.centers.length) return { centerId: { in: s.centers } };
+  if (s.kind === "center") return { centerId: { in: s.centers } };
   if (!acc.isCounselor) return { userId: acc.uid };
   return { OR: [{ acceptorId: acc.uid }, { supervisorId: acc.uid }] };
 }
@@ -287,7 +301,8 @@ export function eventScopeSql(acc: AccessInfo, alias = "e"): { clause: string; a
     const ph = s.provinces.map(() => "?").join(",");
     return { clause: ` AND ${col("centerId")} IN (SELECT c.\`id\` FROM \`Centers\` c WHERE c.\`provinceId\` IN (${ph}))`, args: [...s.provinces] };
   }
-  if (s.kind === "center" && s.centers.length) {
+  if (s.kind === "center") {
+    if (!s.centers.length) return { clause: " AND 1=0", args: [] };
     const ph = s.centers.map(() => "?").join(",");
     return { clause: ` AND ${col("centerId")} IN (${ph})`, args: [...s.centers] };
   }
@@ -313,7 +328,7 @@ export function clientScopeWhere(acc: AccessInfo): Prisma.UserWhereInput {
       ],
     };
   }
-  if (s.kind === "center" && s.centers.length) {
+  if (s.kind === "center") {
     return { eventsAsClient: { some: { centerId: { in: s.centers } } } };
   }
   if (!acc.isCounselor) return { id: acc.uid };
@@ -337,7 +352,8 @@ export function clientScopeSql(acc: AccessInfo, alias = "u"): { clause: string; 
       args: [...s.provinces, ...s.provinces],
     };
   }
-  if (s.kind === "center" && s.centers.length) {
+  if (s.kind === "center") {
+    if (!s.centers.length) return { clause: " AND 1=0", args: [] };
     const ph = s.centers.map(() => "?").join(",");
     return { clause: ` AND ${a}.\`id\` IN (SELECT e.\`userId\` FROM \`Events\` e WHERE e.\`centerId\` IN (${ph}))`, args: [...s.centers] };
   }
@@ -353,7 +369,7 @@ export async function scopeCenterIds(acc: AccessInfo): Promise<number[] | null> 
     const rows = await db.center.findMany({ where: { provinceId: { in: s.provinces } }, select: { id: true } });
     return rows.map((c) => Number(c.id));
   }
-  if (s.centers.length) return s.centers;
+  if (s.kind === "center" || s.centers.length) return s.centers;
   return null; // مشاور بدون کلینیک ثبت‌شده — محدودیتی روی فیلتر نیست
 }
 

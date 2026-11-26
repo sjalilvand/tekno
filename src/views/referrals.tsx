@@ -46,7 +46,7 @@ export function ReferralsView() {
   const [busy, setBusy] = React.useState(false);
 
   const { data, loading, refetch } = useQuery<{
-    total: number; totalPages: number; referrs: ReferrRow[];
+    total: number; page: number; totalPages: number; referrs: ReferrRow[];
     statusAgg: { status: string; count: number }[];
   }>(() => api(`/api/referrals?status=${encodeURIComponent(status)}&provinceId=${provinceId}&cityId=${cityId}&centerId=${centerId}&from=${from}&to=${to}&q=${encodeURIComponent(q)}&page=${page}&pageSize=20`), [status, provinceId, cityId, centerId, from, to, q, page]);
 

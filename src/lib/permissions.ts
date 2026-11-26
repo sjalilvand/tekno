@@ -90,11 +90,12 @@ export const DATA_SCOPES = [
   { key: "", label: "خودکار", hint: "متقاضی پروندهٔ خودش و مشاور جلسات تحت مسئولیتش را می‌بیند" },
   { key: "all", label: "همهٔ داده‌ها", hint: "دیدن دادهٔ همهٔ استان‌ها و مراکز — فقط برای مدیر سامانه" },
   { key: "province", label: "دادهٔ یک استان", hint: "مدیر استان — همهٔ دادهٔ مشاوران و مراکز همان استان" },
+  { key: "department", label: "اداره", hint: "جلسات و مراجعان مراکز وابسته به یک اداره" },
   { key: "center", label: "دادهٔ یک مرکز/کلینیک", hint: "مدیر کلینیک — همهٔ دادهٔ همان کلینیک" },
   { key: "self", label: "فقط دادهٔ خود کاربر", hint: "مشاور — فقط مراجعان و جلسات خودش" },
 ] as const;
 
-export const DATA_SCOPE_KEYS: string[] = ["", "all", "province", "center", "self"];
+export const DATA_SCOPE_KEYS: string[] = ["", "all", "province", "department", "center", "self"];
 
 export function dataScopeLabel(key: string | null | undefined): string {
   return DATA_SCOPES.find((s) => s.key === (key ?? ""))?.label ?? "خودکار";

@@ -60,11 +60,11 @@ export function UsersView() {
   const [selected, setSelected] = React.useState<number | null>(null);
 
   const meta = useQuery<Meta>(() => api("/api/meta"), []);
-  const { data, loading, refetch } = useQuery<{ total: number; totalPages: number; users: UserRow[] }>(
+  const { data, loading, refetch } = useQuery<{ total: number; page: number; totalPages: number; users: UserRow[] }>(
     () => api(`/api/users?q=${encodeURIComponent(q)}&roleId=${roleId}&provinceId=${provinceId}&page=${page}`),
     [q, roleId, provinceId, page]
   );
-  const detail = useQuery<UserDetail>(
+  const detail = useQuery<UserDetail | null>(
     () => (selected ? api(`/api/users/${selected}`) : Promise.resolve(null)),
     [selected]
   );

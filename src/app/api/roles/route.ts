@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
   const pageSize = 60;
   const where = q ? { OR: [{ name: { contains: q } }, { family: { contains: q } }, { username: { contains: q } }] } : {};
 
-  const [roleList, userRoles, total, userCount] = await Promise.all([
+  const [roleList, userRoles, total, userCount, departments] = await Promise.all([
     db.role.findMany({ include: { _count: { select: { users: true } } }, orderBy: { id: "asc" } }),
     db.userRole.findMany({
       where: { user: where as never },
@@ -37,6 +37,7 @@ export async function GET(req: NextRequest) {
         role: { select: { title: true, id: true, codeName: true, dataScope: true } },
         province: { select: { id: true, title: true } },
         center: { select: { id: true, title: true } },
+        department: { select: { id: true, title: true } },
       },
       orderBy: { id: "desc" },
       skip: (page - 1) * pageSize,
@@ -44,8 +45,9 @@ export async function GET(req: NextRequest) {
     }),
     db.userRole.count({ where: { user: where as never } }),
     db.user.count(),
+    db.department.findMany({ orderBy: { title: "asc" } }),
   ]);
-  return ok({ roleList, userRoles, total, userCount, page, pageSize });
+  return ok({ roleList, userRoles, total, userCount, departments, page, pageSize });
 }
 
 export async function POST(req: NextRequest) {
@@ -77,8 +79,15 @@ export async function POST(req: NextRequest) {
     }
 
     // --- انتساب نقش به کاربر (با محدودهٔ استان/مرکز برای نقش‌های استانی/مرکزی)
-    const { userId, roleId, level, startDate, endDate, provinceId, centerId } = body;
+    const { userId, roleId, level, startDate, endDate, provinceId, centerId, departmentId } = body;
     if (!userId || !roleId) return fail("کاربر و نقش الزامی است");
+    const role = await db.role.findUnique({ where: { id: Number(roleId) }, select: { dataScope: true } });
+    if (!role) return fail("نقش یافت نشد", 404);
+    const department = role.dataScope === "department" ? Number(departmentId) : null;
+    if (department !== null && (!Number.isSafeInteger(department) || department < 1
+        || !await db.department.findUnique({ where: { id: department }, select: { id: true } }))) {
+      return fail("ادارهٔ معتبر انتخاب کنید");
+    }
     const dup = await db.userRole.findFirst({ where: { userId: Number(userId), roleId: Number(roleId), OR: [{ endDate: null }, { endDate: { gt: new Date() } }] } });
     if (dup) return fail("این نقش قبلاً به کاربر داده شده است");
     const ur = await db.userRole.create({
@@ -88,6 +97,7 @@ export async function POST(req: NextRequest) {
         endDate: endDate ? new Date(endDate) : null,
         provinceId: provinceId ? Number(provinceId) : null,
         centerId: centerId ? Number(centerId) : null,
+        departmentId: department,
         addedBy: admin.id,
       },
     });

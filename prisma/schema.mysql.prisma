@@ -177,6 +177,10 @@ model UserRole {
   centerId    Int?
   center      Center?   @relation(fields: [centerId], references: [id])
 
+  departmentId Int?
+  department Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+
+  @@index([departmentId])
   @@index([userId])
   @@map("UserRoles")
 }
@@ -262,6 +266,10 @@ model Center {
   staff       UserCenter[]
   userRoles   UserRole[]
 
+  departmentId Int?
+  department Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+
+  @@index([departmentId])
   @@index([provinceId])
   @@map("Centers")
 }
@@ -1611,4 +1619,14 @@ model UserPasskey {
   lastUsedAt  DateTime?
   @@index([userId])
   @@map("UserPasskeys")
+}
+
+
+model Department {
+  id      Int        @id @default(autoincrement())
+  title   String     @unique
+  centers Center[]
+  roles   UserRole[]
+
+  @@map("Departments")
 }

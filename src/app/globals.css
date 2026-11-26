@@ -396,3 +396,26 @@ h1, h2, h3 {
   transition: text-decoration-color 0.15s ease;
 }
 .link:hover { text-decoration-color: var(--primary); }
+
+.workspace-main {
+  background-image: radial-gradient(ellipse at 95% 0%, color-mix(in srgb, var(--accent) 65%, transparent), transparent 45rem);
+}
+.workspace-toolbar {
+  box-shadow: 0 2px 12px color-mix(in srgb, var(--foreground) 5%, transparent);
+}
+.workspace-page-header {
+  padding: clamp(1rem, 2vw, 1.6rem);
+  border: 1px solid var(--border);
+  border-inline-start: 4px solid var(--primary);
+  border-radius: 1.25rem;
+  background: linear-gradient(108deg, var(--card) 35%, var(--accent));
+}
+.workspace-panel {
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--foreground) 5%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-toolbar *, .workspace-main * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

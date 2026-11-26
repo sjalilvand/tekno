@@ -18,7 +18,7 @@ async function main() {
     { name: "مشاوره خانواده", short: "خانواده" },
     { name: "نوروفیدبک", short: "نورو" },
   ];
-  const services = [];
+  const services: Awaited<ReturnType<typeof db.service.findMany>> = [];
   for (let i = 0; i < serviceDefs.length; i++) {
     const s = await db.service.upsert({
       where: { id: i + 1 },
@@ -29,7 +29,7 @@ async function main() {
   }
 
   // مراکز
-  const centers = [];
+  const centers: Awaited<ReturnType<typeof db.center.findMany>> = [];
   const centerDefs = [
     { title: "مرکز رز — شعبه مرکزی", provinceTitle: "تهران", cityTitle: "تهران" },
     { title: "مرکز رز — شعبه غرب", provinceTitle: "تهران", cityTitle: "تهران" },
@@ -47,7 +47,7 @@ async function main() {
   }
 
   // کاربران مراجع
-  const clients = [];
+  const clients: Awaited<ReturnType<typeof db.user.findMany>> = [];
   for (let i = 0; i < 12; i++) {
     const u = await db.user.upsert({
       where: { id: 100 + i },

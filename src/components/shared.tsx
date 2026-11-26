@@ -21,7 +21,7 @@ export function PageHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-4 mb-6">
+    <div className="workspace-page-header flex flex-wrap items-center justify-between gap-4 mb-6">
       <div className="flex items-center gap-3">
         {icon && (
           <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-accent text-accent-foreground shadow-sm">
@@ -29,7 +29,7 @@ export function PageHeader({
           </div>
         )}
         <div>
-          <h1 className="text-xl font-extrabold tracking-tight">{title}</h1>
+          <h1 className="text-xl font-extrabold tracking-tight sm:text-2xl">{title}</h1>
           {subtitle && <p className="text-sm text-muted-foreground mt-0.5">{subtitle}</p>}
         </div>
       </div>
@@ -338,7 +338,7 @@ export function SectionCard({
   bodyClass?: string;
 }) {
   return (
-    <section className={cn("rounded-2xl border bg-card shadow-sm", className)}>
+    <section className={cn("workspace-panel rounded-2xl border bg-card shadow-sm", className)}>
       {(title || actions) && (
         <div className="flex items-center justify-between gap-3 border-b px-5 py-3.5">
           <div>

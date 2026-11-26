@@ -27,7 +27,7 @@ export function LogsView() {
   const [page, setPage] = React.useState(1);
 
   const { data, loading } = useQuery<{
-    total: number; totalPages: number; logs: LogRow[];
+    total: number; page: number; totalPages: number; logs: LogRow[];
     categories: string[]; levelAgg: { level: number; count: number }[];
   }>(() => api(`/api/logs?q=${encodeURIComponent(q)}&level=${level}&page=${page}`), [q, level, page]);
 

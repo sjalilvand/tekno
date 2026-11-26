@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 
 type TaxRow = {
   id: number; nid: number; year: number; month: number; taxAmount: number;
-  exemptionMonths: number; multiEmployerMonth: number; totalPayment: number;
+  exemptionMonths: number; multiEmployerMonth: number; multiEmployerYear: number; totalPayment: number;
   user: { name: string; family: string; avatarColor: string | null } | null;
 };
 
@@ -22,7 +22,7 @@ export function TaxView() {
   const [page, setPage] = React.useState(1);
 
   const { data, loading } = useQuery<{
-    total: number; totalPages: number; taxes: TaxRow[]; years: number[];
+    total: number; page: number; totalPages: number; taxes: TaxRow[]; years: number[];
     sums: { taxAmount: number; totalPayment: number };
   }>(() => api(`/api/tax?q=${encodeURIComponent(q)}&year=${year}&page=${page}`), [q, year, page]);
 

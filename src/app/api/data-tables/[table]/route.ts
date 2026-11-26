@@ -14,7 +14,8 @@ import { db } from "@/lib/db";
 import { ok, fail, guardAdmin, safeJson } from "@/lib/server";
 import { findTableMeta, HIDDEN_FIELDS, FK_TARGETS } from "@/lib/table-catalog";
 
-type DmmfField = { name: string; type: string; kind: string; isRequired: boolean; hasDefault: boolean; isId: boolean };
+
+type DmmfField = (typeof Prisma.dmmf.datamodel.models)[number]["fields"][number] & { hasDefault: boolean };
 
 /** ساختار مدل از dmmf + اعتبارسنجی white-list */
 function modelInfo(modelParam: string) {
@@ -23,13 +24,13 @@ function modelInfo(modelParam: string) {
   const dm = Prisma.dmmf.datamodel.models.find((m) => m.name === modelParam);
   if (!dm) return null;
   const hidden = new Set(HIDDEN_FIELDS[meta.model] ?? []);
-  const scalars = (dm.fields.filter((f) => f.kind === "scalar" && !hidden.has(f.name)) as DmmfField[]).map((f) => ({
+  const scalars = dm.fields.filter((f) => f.kind === "scalar" && !hidden.has(f.name)).map((f) => ({
     ...f,
     // autoincrement/now در dmmf داخل فیلد default است و مقدارهای ثابت هم
     // در default می‌آیند؛ در این نسخه hasDefault همیشه ست نمی‌شود
-    hasDefault: f.hasDefault || ((f as any).default !== undefined && (f as any).default !== null),
+    hasDefault: f.default != null,
   }));
-  const idField = dm.fields.find((f) => f.isId) as DmmfField | undefined;
+  const idField = dm.fields.find((f) => f.isId);
   return { meta, scalars, idField: idField ?? null };
 }
 
@@ -98,7 +99,7 @@ function buildData(info: NonNullable<ReturnType<typeof modelInfo>>, body: Record
   return out;
 }
 
-function parseId(idField: DmmfField, raw: string | undefined): unknown {
+function parseId(idField: Pick<DmmfField, "type">, raw: string | undefined): unknown {
   if (raw === undefined || raw === "") return null;
   if (idField.type === "Int") {
     const n = Number(raw);

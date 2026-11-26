@@ -33,7 +33,12 @@ function ChatChart({ chart }: { chart: NonNullable<ChatPayload["chart"]> }) {
 
   if (chart.type === "pie") {
     const total = data.reduce((a, b) => a + b.value, 0);
-    let acc = 0;
+    const offsets: number[] = [];
+    let accumulated = 0;
+    for (const item of data) {
+      offsets.push(accumulated);
+      accumulated += item.value / total;
+    }
     const R = 34, C = 2 * Math.PI * R;
     return (
       <div className="flex items-center gap-4 py-2" dir="rtl">
@@ -44,9 +49,8 @@ function ChatChart({ chart }: { chart: NonNullable<ChatPayload["chart"]> }) {
             const dash = `${frac * C} ${C}`;
             const el = (
               <circle key={i} cx="45" cy="45" r={R} fill="none" stroke={PALETTE[i % PALETTE.length]} strokeWidth="13"
-                strokeDasharray={dash} strokeDashoffset={-acc * C} strokeLinecap="butt" />
+                strokeDasharray={dash} strokeDashoffset={-offsets[i] * C} strokeLinecap="butt" />
             );
-            acc += frac;
             return el;
           })}
         </svg>
@@ -345,11 +349,11 @@ export function ChatWidget() {
           <Input
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="پرسش خود را بنویسید..."
+            placeholder="مثلاً آزمون پرس‌وجو جلسات ۳۰ روز"
             className="h-9 flex-1 rounded-xl bg-muted/40 text-[12.5px]"
             dir="rtl"
           />
-          <Button type="submit" size="icon" className="brand-gradient h-9 w-9 shrink-0 rounded-xl text-white" disabled={typing || !input.trim()} aria-label="ارسال">
+          <Button type="submit" size="icon" className="brand-gradient h-9 w-9 shrink-0 rounded-xl text-white" disabled={typing || !input.trim()} aria-label="ارسال پیام یا اجرای آزمون پرس‌وجو">
             <Send className="h-4 w-4 -scale-x-100" />
           </Button>
         </form>

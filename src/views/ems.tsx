@@ -53,7 +53,7 @@ export function EmsView() {
   const [newOpen, setNewOpen] = React.useState(false);
 
   const { data, loading, refetch } = useQuery<{
-    total: number; totalPages: number; ems: EmsRow[];
+    total: number; page: number; totalPages: number; ems: EmsRow[];
     sevAgg: { severity: string; count: number }[];
     payAgg: { hadPaymentStatus: string | null; count: number; _sum?: { hadPaymentAmount: number } }[];
   }>(() => api(`/api/ems?q=${encodeURIComponent(q)}&page=${page}`), [q, page]);

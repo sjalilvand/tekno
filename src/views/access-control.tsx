@@ -53,6 +53,7 @@ type UserRoleRow = {
   role: { id: number; title: string; codeName: string; dataScope: string | null };
   province: ScopeRef;
   center: ScopeRef;
+  department: ScopeRef;
 };
 
 export function RolesView() {
@@ -67,10 +68,12 @@ export function RolesView() {
         <TabsList className="h-auto flex-wrap gap-1">
           <TabsTrigger value="users" className="gap-1.5"><Users className="h-4 w-4" /> کاربران و نقش‌ها</TabsTrigger>
           <TabsTrigger value="roles" className="gap-1.5"><Layers className="h-4 w-4" /> نقش‌های سامانه</TabsTrigger>
+          <TabsTrigger value="departments" className="gap-1.5"><Building2 className="h-4 w-4" /> اداره‌ها</TabsTrigger>
           <TabsTrigger value="matrix" className="gap-1.5"><Grid3X3 className="h-4 w-4" /> ماتریس دسترسی</TabsTrigger>
         </TabsList>
         <TabsContent value="users"><UsersRolesTab /></TabsContent>
         <TabsContent value="roles"><RolesTab /></TabsContent>
+        <TabsContent value="departments"><DepartmentsTab /></TabsContent>
         <TabsContent value="matrix"><MatrixTab /></TabsContent>
       </Tabs>
     </div>
@@ -78,13 +81,86 @@ export function RolesView() {
 }
 
 // ============================================================ تب ۱ — کاربران و نقش‌ها
+type Department = { id: number; title: string; centers: { id: number; title: string }[] };
+
+function DepartmentsTab() {
+  const { toast } = useToast();
+  const departments = useQuery<Department[]>(() => api("/api/departments"), []);
+  const meta = useQuery<{ centers: { id: number; title: string; provinceTitle: string }[] }>(() => api("/api/meta"), []);
+  const [draft, setDraft] = React.useState<{ id?: number; title: string; centerIds: number[] }>({ title: "", centerIds: [] });
+  const [busy, setBusy] = React.useState(false);
+  const [query, setQuery] = React.useState("");
+  const assigned = new Set(departments.data?.filter((department) => department.id !== draft.id).flatMap((department) => department.centers.map((center) => center.id)));
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      await api("/api/departments", { method: "PUT", body: JSON.stringify(draft) });
+      departments.refetch();
+      setDraft({ title: "", centerIds: [] });
+      toast({ title: "اداره ذخیره شد" });
+    } catch (error) {
+      toast({ title: (error as Error).message, variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <SectionCard title="اداره‌های ثبت‌شده">
+        {departments.loading && <LoadingView />}
+        {departments.error && <p role="alert">{departments.error}</p>}
+        {departments.data?.length === 0 && <p className="text-sm text-muted-foreground">اداره‌ای ثبت نشده است.</p>}
+        <ul className="divide-y">
+          {departments.data?.map((department) => (
+            <li key={department.id} className="flex items-center justify-between gap-3 py-3">
+              <div>
+                <p className="font-bold">{department.title}</p>
+                <p className="text-xs text-muted-foreground">{department.centers.map((center) => center.title).join("، ") || "بدون مرکز"}</p>
+              </div>
+              <Button type="button" variant="outline" size="sm" onClick={() => setDraft({
+                id: department.id, title: department.title, centerIds: department.centers.map((center) => center.id),
+              })}>ویرایش</Button>
+            </li>
+          ))}
+        </ul>
+      </SectionCard>
+      <SectionCard title={draft.id ? "ویرایش اداره" : "ادارهٔ جدید"}>
+        <form onSubmit={save} className="space-y-3">
+          <Label htmlFor="department-title">نام اداره</Label>
+          <Input id="department-title" value={draft.title} maxLength={120} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
+          <Input aria-label="جست‌وجوی مراکز" placeholder="جست‌وجوی مرکز یا استان" value={query} onChange={(event) => setQuery(event.target.value)} />
+          {meta.error && <p role="alert">{meta.error}</p>}
+          <div className="max-h-72 overflow-auto rounded-xl border p-2">
+            {meta.data?.centers.filter((center) => !assigned.has(center.id) && `${center.title} ${center.provinceTitle}`.includes(query.trim())).map((center) => (
+              <label key={center.id} className="flex items-center gap-2 rounded-lg p-2 hover:bg-muted">
+                <input type="checkbox" checked={draft.centerIds.includes(center.id)} onChange={(event) => {
+                  const checked = event.target.checked;
+                  setDraft((previous) => ({
+                    ...previous, centerIds: checked ? [...previous.centerIds, center.id] : previous.centerIds.filter((id) => id !== center.id),
+                  }));
+                }} />
+                {center.title} · {center.provinceTitle}
+              </label>
+            ))}
+          </div>
+          <div className="flex gap-2">
+            <Button type="submit" disabled={busy || !draft.title.trim() || departments.loading || !meta.data}>ذخیره اداره</Button>
+            {draft.id && <Button type="button" variant="outline" onClick={() => setDraft({ title: "", centerIds: [] })}>ادارهٔ جدید</Button>}
+          </div>
+        </form>
+      </SectionCard>
+    </div>
+  );
+}
+
 function UsersRolesTab() {
   const { toast } = useToast();
   const [q, setQ] = React.useState("");
   const [addOpen, setAddOpen] = React.useState(false);
-  const [form, setForm] = React.useState({ userId: "", roleId: "", level: "0", provinceId: "", centerId: "" });
+  const [form, setForm] = React.useState({ userId: "", roleId: "", level: "0", provinceId: "", centerId: "", departmentId: "" });
 
-  const { data, loading, refetch } = useQuery<{ roleList: RoleRow[]; userRoles: UserRoleRow[]; total: number; userCount: number }>(
+  const { data, loading, refetch } = useQuery<{ roleList: RoleRow[]; userRoles: UserRoleRow[]; departments: { id: number; title: string }[]; total: number; userCount: number }>(
     () => api(`/api/roles?q=${encodeURIComponent(q)}`), [q]
   );
   const usersQ = useQuery<{ users: { id: number; name: string; family: string; nid: number }[] }>(
@@ -109,12 +185,13 @@ function UsersRolesTab() {
         body: JSON.stringify({
           userId: form.userId, roleId: form.roleId, level: form.level,
           ...(roleScope === "province" ? { provinceId: form.provinceId } : {}),
+          ...(roleScope === "department" ? { departmentId: form.departmentId } : {}),
           ...(roleScope === "center" ? { centerId: form.centerId } : {}),
         }),
       });
       toast({ title: "نقش با موفقیت به کاربر اختصاص یافت" });
       setAddOpen(false);
-      setForm({ userId: "", roleId: "", level: "0", provinceId: "", centerId: "" });
+      setForm({ userId: "", roleId: "", level: "0", provinceId: "", centerId: "", departmentId: "" });
       refetch();
     } catch (e) {
       toast({ title: (e as Error).message, variant: "destructive" });
@@ -140,7 +217,7 @@ function UsersRolesTab() {
     try {
       await api("/api/users/impersonate", { method: "POST", body: JSON.stringify({ userId: ur.user.id }) });
       toast({ title: `وارد حساب ${ur.user.name} ${ur.user.family} شدید` });
-      window.location.hash = "#/cartable";
+      navigate("cartable");
       window.location.reload();
     } catch (e) {
       toast({ title: (e as Error).message, variant: "destructive" });
@@ -289,6 +366,17 @@ function UsersRolesTab() {
                 <p className="mt-1 text-[10px] leading-4 text-muted-foreground">این مدیر استان همهٔ دادهٔ مشاوران و مراکزِ همین استان را می‌بیند.</p>
               </div>
             )}
+            {roleScope === "department" && (
+              <div>
+                <Label className="text-xs">اداره تحت مدیریت</Label>
+                <Select value={form.departmentId} onValueChange={(departmentId) => setForm((previous) => ({ ...previous, departmentId }))}>
+                  <SelectTrigger className="h-10"><SelectValue placeholder="انتخاب اداره" /></SelectTrigger>
+                  <SelectContent>
+                    {data?.departments.map((department) => <SelectItem key={department.id} value={String(department.id)}>{department.title}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             {roleScope === "center" && (
               <div>
                 <Label className="text-xs flex items-center gap-1"><Building2 className="h-3.5 w-3.5 text-cyan-600" /> مرکز / کلینیک تحت مدیریت</Label>
@@ -310,7 +398,7 @@ function UsersRolesTab() {
             )}
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="outline" size="sm" onClick={() => setAddOpen(false)}>انصراف</Button>
-              <Button size="sm" className="brand-gradient text-white" onClick={assign} disabled={!form.userId || !form.roleId}>اختصاص نقش</Button>
+              <Button size="sm" className="brand-gradient text-white" onClick={assign} disabled={!form.userId || !form.roleId || (roleScope === "department" && !form.departmentId)}>اختصاص نقش</Button>
             </div>
           </div>
         </DialogContent>
@@ -344,7 +432,6 @@ function ClinicsDialog({ target, onClose, onSaved }: { target: { id: number; nam
       })
       .catch((e) => toast({ title: (e as Error).message, variant: "destructive" }))
       .finally(() => setLoading(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target?.id]);
 
   const toggle = (id: number) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
@@ -495,6 +582,7 @@ function RolesTab() {
                     className={cn(
                       "gap-1 text-[9.5px]",
                       (r.dataScope ?? "") === "province" && "border-violet-300 text-violet-700 dark:border-violet-800 dark:text-violet-300",
+                      r.dataScope === "department" && "border-indigo-300 text-indigo-700 dark:text-indigo-300",
                       (r.dataScope ?? "") === "center" && "border-cyan-300 text-cyan-700 dark:border-cyan-800 dark:text-cyan-300",
                       (r.dataScope ?? "") === "self" && "border-amber-300 text-amber-700 dark:border-amber-800 dark:text-amber-300",
                     )}
@@ -593,14 +681,6 @@ function MatrixTab() {
   const [perms, setPerms] = React.useState<string[] | null>(null);
   const [dirty, setDirty] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
-
-  React.useEffect(() => {
-    if (!roleId && roles.length) {
-      const first = roles.find((r) => r.permissions) ?? roles[0];
-      select(first.id);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roles]);
 
   const select = (id: number) => {
     const r = roles.find((x) => x.id === id);

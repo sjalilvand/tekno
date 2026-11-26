@@ -448,7 +448,8 @@ export function AppShell({
         {/* حالت نیابتی — مدیر وارد حساب دیگری شده */}
         {user.acting && <ActingBanner actorName={user.acting.actorName} />}
         {/* هدر */}
-        <header className="glass-header sticky top-0 z-20 border-b">
+        <a href="#workspace-main" onClick={(event) => { event.preventDefault(); document.getElementById("workspace-main")?.focus(); }} className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:z-[70] focus:rounded-xl focus:bg-primary focus:px-4 focus:py-2 focus:text-primary-foreground">رفتن به محتوای صفحه</a>
+        <header className="workspace-toolbar glass-header sticky top-0 z-20 border-b">
           <div className="flex h-16 items-center gap-3 px-4 lg:px-6">
             <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setMobileOpen(true)} aria-label="باز کردن منو">
               <Menu className="h-5 w-5" />
@@ -544,7 +545,7 @@ export function AppShell({
         </header>
 
         {/* محتوا */}
-        <main className="flex-1 px-4 py-6 lg:px-8">
+        <main id="workspace-main" tabIndex={-1} className="workspace-main flex-1 px-3 py-4 sm:px-5 sm:py-6 lg:px-8">
           <div className="mx-auto max-w-[1400px]">
             {currentAllowed ? children : (
               <div className="flex flex-col items-center justify-center gap-4 rounded-3xl border border-dashed py-24 text-center">

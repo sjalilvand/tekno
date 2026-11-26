@@ -25,7 +25,8 @@ export async function GET(req: NextRequest) {
     scope: {
       seesAllData: acc.seeAllData,
       isCounselor: acc.isCounselor,
-      kind: acc.scope.kind,
+      kind: acc.scope.departments?.length ? "department" : acc.scope.kind,
+      departments: acc.scope.departments ?? [],
       centers: acc.scope.centers,
       provinces: acc.scope.provinces,
     },

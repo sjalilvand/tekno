@@ -66,11 +66,11 @@ export function EventsView() {
 
   const meta = useQuery<{ services: { id: number; name: string }[]; centers: { id: number; title: string }[] }>(() => api("/api/meta"), []);
   const { data, loading, refetch } = useQuery<{
-    total: number; totalPages: number; events: EventRow[];
+    total: number; page: number; totalPages: number; events: EventRow[];
     statusAgg: { status: string; count: number }[];
   }>(() => api(`/api/events?view=${view}&q=${encodeURIComponent(q)}&serviceId=${serviceId}&centerId=${centerId}&page=${page}`), [view, q, serviceId, centerId, page]);
 
-  const detail = useQuery<EventDetail>(
+  const detail = useQuery<EventDetail | null>(
     () => (selected ? api(`/api/events/${selected}`) : Promise.resolve(null)),
     [selected]
   );

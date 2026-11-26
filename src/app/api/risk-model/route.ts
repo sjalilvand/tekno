@@ -122,7 +122,7 @@ export async function POST(req: NextRequest) {
     const recentTitles = new Set(recent.map((r) => r.title));
 
     let sent = 0;
-    const notified = new Set<number>(); // جلوگیری از تکرار برای یک گیرنده
+    const notified = new Set<string>(); // جلوگیری از تکرار برای یک گیرنده
     for (const t of targets) {
       const fullName = `${t.name} ${t.family}`;
       const topFactors = t.factors.slice(0, 3).map((f) => f.label).join("، ") || "بدون عامل مشخص";

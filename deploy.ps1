@@ -85,6 +85,7 @@ param(
   [switch]$ImportSqlite,
   [string]$SqliteFile = "",   # پیش‌فرض: <DataDir>\app.sqlite
 
+  [switch]$SafeUpdate,
   [switch]$SkipBuild,
   [switch]$AutoStart          # ثبت Startup خودکار در Task Scheduler
 )
@@ -104,6 +105,17 @@ Remove-Item Env:NODE_ENV -ErrorAction SilentlyContinue
 # DATABASE_URL همیشه فقط از .env خوانده شود — باقی‌ماندهٔ متغیر محیطی در سشن‌های
 # قدیمی می‌تواند prisma db push را به دیتابیس اشتباه بفرستد
 Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
+
+if ($SafeUpdate) {
+  if ($Mode -ne "update" -or $SqlFile -or $ImportSqlite -or $SkipBuild) {
+    throw "SafeUpdate only supports a code and schema update."
+  }
+  $existingEnv = Join-Path $InstallDir ".env"
+  if (-not (Test-Path $existingEnv -PathType Leaf)) { throw "Existing .env not found at $existingEnv" }
+  $dbSetting = [regex]::Match((Get-Content $existingEnv -Raw), '(?m)^\s*DATABASE_URL\s*=\s*["'']?(mysql://|file:)')
+  if (-not $dbSetting.Success) { throw "Set DATABASE_URL in the existing .env before updating." }
+  $DbEngine = if ($dbSetting.Groups[1].Value -eq "file:") { "sqlite" } else { "mysql" }
+}
 
 # ------------------------------------------------------------- مشخصات MySQL از .env قبلی
 # اگر .env نصب قبلی یک رشتهٔ اتصال mysql/mariadb دارد، هر پارامتری که کاربر
@@ -146,7 +158,7 @@ if (Test-Path $dotenvPath) {
 function Write-Step { param($m) Write-Host ""; Write-Host "▶ $m" -ForegroundColor Cyan }
 function Write-Ok   { param($m) Write-Host "  ✔ $m" -ForegroundColor Green }
 function Write-Warn2{ param($m) Write-Host "  ⚠ $m" -ForegroundColor Yellow }
-function Write-Fail { param($m) Write-Host "  ✘ $m" -ForegroundColor Red; exit 1 }
+function Write-Fail { param($m) Write-Host "  ✘ $m" -ForegroundColor Red; if ($SafeUpdate) { throw $m }; exit 1 }
 
 function Test-Command { param($name) [bool](Get-Command $name -ErrorAction SilentlyContinue) }
 
@@ -206,6 +218,7 @@ function Assert-Prerequisites {
     Write-Fail "Node.js نصب نیست. نصب کنید: winget install OpenJS.NodeJS.LTS"
   }
   $major = Get-NodeMajor
+  if ($SafeUpdate -and $major -lt 22) { throw "Node.js 22 LTS or newer is required." }
   if ($major -lt 18) { Write-Fail "نسخهٔ Node.js باید ۱۸ یا بالاتر باشد (فعلی: v$major)" }
   Write-Ok "Node.js v$major"
   if (-not (Test-Command npm)) { Write-Fail "npm یافت نشد — همراه Node.js نصب می‌شود" }
@@ -224,6 +237,17 @@ function Assert-Prerequisites {
 # ------------------------------------------------------------- دریافت کد
 function Get-Source {
   Write-Step "دریافت کد سامانه از $RepoUrl"
+  if ($SafeUpdate) {
+    if (-not (Test-Path (Join-Path $InstallDir ".git"))) { throw "Existing Git checkout is required." }
+    Push-Location $InstallDir
+    try {
+      Invoke-Native { git fetch $RepoUrl $Branch }
+      if ($LASTEXITCODE -ne 0) { throw "Fetching the release failed." }
+      Invoke-Native { git merge --ff-only FETCH_HEAD }
+      if ($LASTEXITCODE -ne 0) { throw "Fast-forward update failed. Check local changes." }
+    } finally { Pop-Location }
+    return
+  }
   if (Test-Path (Join-Path $InstallDir ".git")) {
     Push-Location $InstallDir
     # اگر توکن تازه داده شده، آدرس origin با توکن جدید بازنویسی شود
@@ -753,12 +777,13 @@ function Start-App {
   $env:PORT = "$AppPort"
   $env:HOSTNAME = "0.0.0.0"
   $logFile = Join-Path $InstallDir "server.log"
+  $nodeArgs = if ($SafeUpdate) { "--env-file=.env `"$server`"" } else { "`"$server`"" }
   try {
-    $proc = Start-Process -FilePath "node" -ArgumentList "`"$server`"" -WorkingDirectory $InstallDir `
+    $proc = Start-Process -FilePath "node" -ArgumentList $nodeArgs -WorkingDirectory $InstallDir `
             -WindowStyle Hidden -RedirectStandardOutput $logFile -RedirectStandardError "$InstallDir\server.err.log" -PassThru
   } catch {
     # PowerShell 7 روی لینوکس -WindowStyle را پشتیبانی نمی‌کند
-    $proc = Start-Process -FilePath "node" -ArgumentList "`"$server`"" -WorkingDirectory $InstallDir `
+    $proc = Start-Process -FilePath "node" -ArgumentList $nodeArgs -WorkingDirectory $InstallDir `
             -RedirectStandardOutput $logFile -RedirectStandardError "$InstallDir\server.err.log" -PassThru
   }
   if ($null -eq $oldNodeEnv) { Remove-Item Env:NODE_ENV -ErrorAction SilentlyContinue } else { $env:NODE_ENV = $oldNodeEnv }
@@ -894,6 +919,36 @@ switch ($Mode) {
   }
   "update" {
     Get-Source
+    if ($SafeUpdate) {
+      Install-Dependencies
+      Push-Location $InstallDir
+      try {
+        $schema = if ($DbEngine -eq "mysql") { "prisma/schema.mysql.prisma" } else { "prisma/schema.prisma" }
+        Invoke-Native { npx prisma db push --schema $schema }
+        if ($LASTEXITCODE -ne 0) { throw "Schema synchronization stopped. No data-loss flags were supplied. See Prisma output." }
+      } finally { Pop-Location }
+      $previous = Join-Path $InstallDir (".next-before-update-" + [guid]::NewGuid().ToString('N'))
+      $output = Join-Path $InstallDir ".next"
+      $wasRunning = [bool](Get-AppPid)
+      [void](Stop-App -Quiet)
+      if (Test-Path $output) { Move-Item -LiteralPath $output -Destination $previous }
+      try {
+        Invoke-Build
+        Start-App
+        $health = Invoke-RestMethod -Uri "http://localhost:$AppPort/api/health" -TimeoutSec 10
+        if (-not $health.ok) { throw "The updated application could not connect to its database. See server.err.log." }
+      } catch {
+        if (Test-Path $previous) {
+          [void](Stop-App -Quiet)
+          if (Test-Path $output) { Remove-Item -LiteralPath $output -Recurse -Force }
+          Move-Item -LiteralPath $previous -Destination $output
+          if ($wasRunning) { Start-App }
+        }
+        throw
+      }
+      if (Test-Path $previous) { Remove-Item -LiteralPath $previous -Recurse -Force }
+      break
+    }
     # git reset ممکن است .env داخل مخزن را برگرداند — اگر با موتور درخواستی ناسازگار است، بازسازی شود
     if (-not (Test-EnvMatches)) {
       Write-Warn2 "فایل .env نامعتبر یا ناسازگار با موتور $DbEngine بود — بازسازی می‌شود"

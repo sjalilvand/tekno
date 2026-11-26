@@ -16,12 +16,14 @@
 // =====================================================================
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
+import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { PrismaClient } from "@prisma/client";
 
-const ROOT = path.resolve(new URL("..", import.meta.url).pathname);
-const TMP = "/tmp/rz-v625-test";
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "rz-v625-test-"));
 
 let passed = 0, failed = 0;
 function check(name, cond, extra = "") {
@@ -29,11 +31,15 @@ function check(name, cond, extra = "") {
   else { failed++; console.log(`  ✘ ${name} ${extra}`); }
 }
 
-fs.rmSync(TMP, { recursive: true, force: true });
-fs.mkdirSync(TMP, { recursive: true });
+process.on("exit", () => fs.rmSync(TMP, { recursive: true, force: true }));
 
 function dbPush(dbFile) {
-  const r = spawnSync("npx", ["prisma", "db", "push", "--accept-data-loss", "--skip-generate"], {
+  if (!fs.existsSync(dbFile)) {
+    const empty = new DatabaseSync(dbFile);
+    empty.exec("PRAGMA user_version = 1");
+    empty.close();
+  }
+  const r = spawnSync(process.execPath, ["node_modules/prisma/build/index.js", "db", "push", "--accept-data-loss", "--skip-generate"], {
     cwd: ROOT,
     env: { ...process.env, DATABASE_URL: "file:" + dbFile },
     encoding: "utf8",
