@@ -5,14 +5,23 @@ import { getCurrentUser, ok, fail } from "@/lib/server";
 export async function GET(req: NextRequest) {
   const user = await getCurrentUser(req);
   if (!user) return fail("UNAUTHORIZED", 401);
-  const budgets = await db.budget.findMany({
-    include: {
-      provinces: { include: { province: { select: { title: true } } }, orderBy: { amount: "desc" } },
-    },
-    orderBy: { id: "asc" },
+  const [budgets, provinces] = await Promise.all([
+    db.budget.findMany({
+      include: { provinces: { orderBy: { amount: "desc" } } },
+      orderBy: { id: "asc" },
+    }),
+    db.province.findMany({ select: { id: true, title: true } }),
+  ]);
+  const byId = new Map(provinces.map((province) => [province.id, province]));
+  return ok({
+    budgets: budgets.map((budget) => ({
+      ...budget,
+      provinces: budget.provinces.map((allocation) => ({
+        ...allocation, province: byId.get(allocation.provinceId) ?? { title: "نامشخص" },
+      })),
+    })),
+    provinces,
   });
-  const provinces = await db.province.findMany({ select: { id: true, title: true } });
-  return ok({ budgets, provinces });
 }
 
 export async function POST(req: NextRequest) {

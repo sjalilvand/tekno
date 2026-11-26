@@ -19,13 +19,21 @@ export async function GET(req: NextRequest) {
   const [tickets, grouped] = await Promise.all([
     db.userTicket.findMany({
       where: { ...scope, ...(status ? { status } : {}), ...(q ? { subject: { contains: q } } : {}) },
-      include: { user: { select: { name: true, family: true, avatarColor: true } } },
       orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
       take: 100,
     }),
     db.userTicket.groupBy({ by: ["status"], where: scope, _count: true }),
   ]);
-  return ok({ tickets, canManage: acc.isAdmin, counts: Object.fromEntries(grouped.map(({ status, _count }) => [status, _count])) });
+  const users = await db.user.findMany({
+    where: { id: { in: [...new Set(tickets.map((ticket) => ticket.userId))] } },
+    select: { id: true, name: true, family: true, avatarColor: true },
+  });
+  const byId = new Map(users.map((user) => [user.id, user]));
+  const rows = tickets.map((ticket) => ({
+    ...ticket,
+    user: byId.get(ticket.userId) ?? { name: "کاربر", family: "نامشخص", avatarColor: null },
+  }));
+  return ok({ tickets: rows, canManage: acc.isAdmin, counts: Object.fromEntries(grouped.map(({ status, _count }) => [status, _count])) });
 }
 
 export async function POST(req: NextRequest) {
