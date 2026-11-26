@@ -172,8 +172,7 @@ export async function getCustomProcessStats() {
 
 async function customStats() {
   const defs = await db.processDefinition.findMany({ where: { isActive: true }, orderBy: { id: "asc" } });
-  const result = [];
-  for (const d of defs) {
+  return Promise.all(defs.map(async (d) => {
     const steps = JSON.parse(d.steps || "[]") as { name: string; slaHours: number }[];
     const instances = await db.processInstance.findMany({
       where: { processId: d.id },
@@ -192,14 +191,13 @@ async function customStats() {
       };
     });
     const bottleneck = stepStats.filter((s) => s.overdue).sort((a, b) => (b.avgHours ?? 0) - (a.avgHours ?? 0))[0] ?? null;
-    result.push({
+    return {
       id: d.id, key: d.key, title: d.title, bpmnFile: d.bpmnFile,
       instancesTotal: instances.length,
       instancesActive: instances.filter((i) => i.status === "در جریان").length,
       steps: stepStats, bottleneck,
-    });
-  }
-  return result;
+    };
+  }));
 }
 
 // --------------------------------------------------------------- شبیه‌سازی

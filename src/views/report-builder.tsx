@@ -246,7 +246,7 @@ export function ReportBuilderView() {
       header = [result.summary?.groupBy.label ?? "گروه", result.summary?.metric.label ?? "مقدار"];
       lines = result.rows.map((r) => `${csvCell(r.name)},${csvCell(r.value)}`);
     }
-    const csv = "\uFEFF" + [header.map(csvCell).join(","), ...lines].join("\r\n");
+    const csv = "\uFEFF" + [header.map((label) => csvCell(label)).join(","), ...lines].join("\r\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);

@@ -139,7 +139,7 @@ function ShellWithRouter({
   }, [route, user, refreshMe]);
 
   return (
-    <AppShell user={user} unread={unread} badges={{}}>
+    <AppShell user={user} unread={unread}>
       {/* کلید شامل کوئری — باز کردن «cartable?u=5» بعد از «cartable?u=8» کامپوننت را از نو سوار می‌کند */}
       <div key={fullRoute} className="view-in">{view}</div>
     </AppShell>

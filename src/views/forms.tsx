@@ -15,7 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import {
   ClipboardPlus, Plus, Trash2, ArrowUp, ArrowDown, Save, FileText,
-  Inbox, Pencil, CheckCircle2,
+  Inbox, Pencil, CheckCircle2, Loader2,
 } from "lucide-react";
 
 type FieldDef = { key: string; label: string; type: string; required?: boolean; options?: string[] };

@@ -499,8 +499,8 @@ export async function askAssistant(question: string, user: ChatUser, scope: Scop
     services: "reports", finance: "finance", checklist: "checklists", forms: "forms",
     simulate: "processes", lookup: "cartable",
   };
-  const module = modules[intent];
-  if (module && !hasModuleAccess(scope.access, module)) {
+  const requiredModule = modules[intent];
+  if (requiredModule && !hasModuleAccess(scope.access, requiredModule)) {
     return { text: "نقش شما به این بخش دسترسی ندارد." };
   }
   switch (intent) {

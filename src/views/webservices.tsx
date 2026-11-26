@@ -641,6 +641,7 @@ function ApiTester({ services }: { services: Service[] }) {
 
 // ------------------------------------------------------------ wizard
 function WizardDialog({ open, tables, onClose, onSaved }: { open: boolean; tables: CatalogTable[]; onClose: () => void; onSaved: () => void }) {
+  const { toast } = useToast();
   const [title, setTitle] = React.useState("");
   const [table, setTable] = React.useState("");
   const [columns, setColumns] = React.useState<string[]>([]);

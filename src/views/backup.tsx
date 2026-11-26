@@ -34,7 +34,7 @@ export function BackupView() {
   const [mode, setMode] = React.useState("append");
   const [busy, setBusy] = React.useState(false);
   const [watchId, setWatchId] = React.useState<number | null>(null);
-  const status = useQuery<JobStatus>(() => (watchId ? api(`/api/backup/${watchId}`) : Promise.resolve(null)), [watchId]);
+  const status = useQuery<JobStatus | null>(() => (watchId ? api(`/api/backup/${watchId}`) : Promise.resolve(null)), [watchId]);
 
   React.useEffect(() => {
     if (data?.candidates.length && !source) setSource(data.candidates[0].path);

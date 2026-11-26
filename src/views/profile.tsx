@@ -11,17 +11,9 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 
-type Me = {
-  user: {
-    id: number; name: string; family: string; username: string; nid: number;
-    mobile: number; email: string | null; avatarColor: string | null;
-    consultantLevel: number | null; bio: string | null; roles: string[];
-  };
-};
-
 type ProfileProps = {
   user: { id: number; name: string; family: string; username: string; roles: string[]; avatarColor: string | null };
-  refreshMe: () => Promise<{ user: Me["user"]; unread: number } | null>;
+  refreshMe: () => Promise<unknown>;
 };
 
 export function ProfileView({ user, refreshMe }: ProfileProps) {
@@ -75,7 +67,6 @@ export function ProfileView({ user, refreshMe }: ProfileProps) {
         <SectionCard className="lg:col-span-1">
           <div className="flex flex-col items-center pb-4 text-center">
             {avatar ? (
-              // eslint-disable-next-line @next/next/no-img-element
               <img src={avatar} alt="تصویر پروفایل" className="h-[84px] w-[84px] rounded-full object-cover" />
             ) : <NameAvatar name={user.name} family={user.family} color={user.avatarColor} size={84} />}
             <Input aria-label="انتخاب عکس پروفایل" type="file" accept="image/png,image/jpeg,image/webp" className="mt-3 max-w-64 text-xs" disabled={saving || reading} onChange={(event) => {

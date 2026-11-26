@@ -1061,9 +1061,9 @@ async function reportGroupEvents(ctx: Ctx) {
       gids.length ? db.group.findMany({ where: { id: { in: gids } }, select: { id: true, title: true } }) : [],
     ]);
     return {
-      a: new Map(us.map((u: any) => [u.id, `${u.name ?? ""} ${u.family ?? ""}`.trim()])),
-      c: new Map(cs.map((x: any) => [x.id, x.title])),
-      g: new Map(gs.map((x: any) => [x.id, x.title])),
+      a: new Map<number, string>(us.map((u) => [u.id, `${u.name ?? ""} ${u.family ?? ""}`.trim()])),
+      c: new Map<number, string>(cs.map((x) => [x.id, x.title])),
+      g: new Map<number, string>(gs.map((x) => [x.id, x.title])),
     };
   };
 
@@ -1414,8 +1414,8 @@ async function reportReserveRequests(ctx: Ctx) {
       cids.length ? db.center.findMany({ where: { id: { in: cids } }, select: { id: true, title: true } }) : [],
     ]);
     return {
-      p: new Map(ps.map((x: any) => [x.id, x.title])),
-      c: new Map(cs.map((x: any) => [x.id, x.title])),
+      p: new Map<number, string>(ps.map((x) => [x.id, x.title])),
+      c: new Map<number, string>(cs.map((x) => [x.id, x.title])),
     };
   };
 
