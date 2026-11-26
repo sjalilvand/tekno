@@ -21,8 +21,8 @@ async function isAdmin(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
-  const user = await getCurrentUser(req);
-  if (!user) return fail("UNAUTHORIZED", 401);
+  const { error } = await guardAdmin(req);
+  if (error) return error;
   const q = req.nextUrl.searchParams.get("q")?.trim() ?? "";
   const page = Number(req.nextUrl.searchParams.get("page")) || 1;
   const pageSize = 60;

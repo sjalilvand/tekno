@@ -4,12 +4,12 @@
 // نسخهٔ ۶.۶ — تشخیص مدیر با موتور یکپارچهٔ سامانه (guardAdmin)
 // =====================================================================
 import { NextRequest } from "next/server";
-import { ok, fail, guardAction } from "@/lib/server";
+import { ok, fail, guardAdmin } from "@/lib/server";
 import { listDbSchema } from "@/lib/ws/schema";
 
 export async function GET(req: NextRequest) {
   // نسخهٔ ۶.۶ — گارد ماتریس دسترسی؛ مدیر همیشه باز (مشکل جدول‌های خالی رفع شد)
-  const g = await guardAction(req, "webservices", "view", "وب‌سرویس‌ساز");
+  const g = await guardAdmin(req);
   if (g.error) return g.error;
   const force = req.nextUrl.searchParams.get("force") === "1";
   const tables = await listDbSchema(force);

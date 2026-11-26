@@ -11,6 +11,7 @@ import { cacheGet, cacheSet } from "@/lib/analytics";
 import { getChainStats, bottleneckSummaryText } from "@/lib/monitoring";
 import { faNum, jDate } from "@/lib/jalali";
 import { Prisma } from "@prisma/client";
+import { eventScopeWhere, hasModuleAccess, type AccessInfo } from "@/lib/server";
 
 // ------------------------------------------------------------- انواع
 export type ChatPayload = {
@@ -27,7 +28,7 @@ export type ChatUser = {
   provinceId: number | null; mobile: bigint;
 };
 
-export type Scope = { kind: "all" | "center" | "consultant" | "self"; userId: number };
+export type Scope = { kind: "all" | "province" | "center" | "consultant" | "self"; userId: number; access: AccessInfo };
 
 // --------------------------------------------------- نرمال‌سازی فارسی
 function normalize(s: string): string {
@@ -42,28 +43,13 @@ function normalize(s: string): string {
 }
 
 // --------------------------------------------------- سطح دسترسی نقش‌ها
-const ADMIN_TITLES = ["مدیر سامانه", "مدیر سیستم", "مدیر کل", "ادمین", "admin", "superadmin"];
-
-export async function scopeForUser(user: ChatUser): Promise<Scope> {
-  const urs = await db.userRole.findMany({
-    where: { userId: user.id },
-    include: { role: { select: { title: true } } },
-  });
-  const titles = urs.map((ur) => (ur.role?.title ?? "").toLowerCase());
-  if (titles.some((t) => ADMIN_TITLES.some((a) => t.includes(a.toLowerCase())))) return { kind: "all", userId: user.id };
-  if (titles.some((t) => t.includes("مدیر مرکز") || t.includes("مدیر کلینیک"))) return { kind: "center", userId: user.id };
-  if (titles.some((t) => t.includes("مشاور") || t.includes("روانپزشک") || t.includes("نظارت") || t.includes("ناظر"))) return { kind: "consultant", userId: user.id };
-  return { kind: "self", userId: user.id };
+export function scopeForUser(access: AccessInfo): Scope {
+  const kind = access.scope.kind === "self" && access.isCounselor ? "consultant" : access.scope.kind;
+  return { kind, userId: access.uid, access };
 }
 
-/** شرط دامنهٔ جلسات بر اساس سطح دسترسی */
 function eventWhere(scope: Scope, extra: Prisma.EventWhereInput = {}): Prisma.EventWhereInput {
-  switch (scope.kind) {
-    case "all": return { ...extra };
-    case "center": return { centerAdminId: scope.userId, ...extra };
-    case "consultant": return { acceptorId: scope.userId, ...extra };
-    default: return { userId: scope.userId, ...extra };
-  }
+  return { ...extra, AND: [eventScopeWhere(scope.access)] };
 }
 
 const fa = (n: number | string) => faNum(String(n));
@@ -75,6 +61,7 @@ export async function welcome(user: ChatUser, scope: Scope): Promise<AssistantRe
   const scopeLabel =
     scope.kind === "all" ? "مدیر سامانه — دسترسی کامل به کل داده‌ها"
     : scope.kind === "center" ? "مدیر مرکز — جلسات مراکز تحت مدیریت شما"
+    : scope.kind === "province" ? "مدیر استان — جلسات استان‌های مجاز"
     : scope.kind === "consultant" ? "مشاور — جلسات و مراجعان شما"
     : "کاربر — پروندهٔ شخصی شما";
   let text =
@@ -98,22 +85,13 @@ export function quickRepliesFor(scope: Scope): string[] {
 }
 
 // --------------------------------------------------- شمارش موارد حاد
-async function countAcute(scope: Scope): Promise<number> {
-  const rows = await db.eventsEms.findMany({
-    where: { severity: "بالا", hadPaymentStatus: { in: ["در انتظار بررسی", "تایید شده"] } },
-    select: { event: { select: { userId: true, acceptorId: true, centerAdminId: true } } },
-    take: 200,
+export async function countAcute(scope: Scope): Promise<number> {
+  if (!hasModuleAccess(scope.access, "ems")) return 0;
+  return db.eventsEms.count({
+    where: { severity: "بالا", hadPaymentStatus: "در انتظار بررسی", event: eventWhere(scope) },
   });
-  return rows.filter((r) => {
-    const e = r.event;
-    if (scope.kind === "all") return true;
-    if (scope.kind === "center") return e.centerAdminId === scope.userId;
-    if (scope.kind === "consultant") return e.acceptorId === scope.userId;
-    return e.userId === scope.userId;
-  }).length;
 }
 
-/** شناسایی هوشمند کیس‌های حاد — فرم EMS + پویش متن جلسات اخیر */
 async function acuteReport(scope: Scope): Promise<AssistantReply> {
   const where = eventWhere(scope, {
     ems: { some: {} },
@@ -201,7 +179,7 @@ async function summaryReport(scope: Scope): Promise<AssistantReply> {
   ]);
   const statusDist = await db.event.groupBy({
     by: ["status"], _count: true,
-    where: scope.kind === "center" ? { centerAdminId: scope.userId } : scope.kind === "consultant" ? { acceptorId: scope.userId } : scope.kind === "self" ? { userId: scope.userId } : {},
+    where,
   });
   let extraUsers = "";
   if (scope.kind === "all") {
@@ -346,18 +324,21 @@ async function clientLookup(term: string, scope: Scope): Promise<AssistantReply>
   const digits = term.replace(/\D/g, "");
   const users = await db.user.findMany({
     where: {
-      OR: [
-        { name: { contains: term } },
-        { family: { contains: term } },
-        { username: { contains: term } },
-        ...(digits.length >= 4 ? [{ nid: BigInt(digits) } as Prisma.UserWhereInput] : []),
-        // BigInt روی فیلتر contains پشتیبانی نمی‌شود — مطابقت دقیق موبایل فقط با کامل بودن شماره
-        ...(digits.length >= 10 ? [{ mobile: BigInt(digits) } as Prisma.UserWhereInput] : []),
+      AND: [
+        { eventsAsClient: { some: eventWhere(scope) } },
+        {
+          OR: [
+            { AND: term.split(" ").slice(0, 6).map((part) => ({
+              OR: [{ name: { contains: part } }, { family: { contains: part } }, { username: { contains: part } }],
+            })) },
+            ...(digits.length >= 4 && digits.length <= 15 ? [{ nid: BigInt(digits) }, { mobile: BigInt(digits) }] : []),
+          ],
+        },
       ],
     },
     select: {
       id: true, name: true, family: true, nid: true, mobile: true,
-      eventsAsClient: { select: { id: true, status: true, startDate: true } },
+      eventsAsClient: { where: eventWhere(scope), select: { id: true, status: true, startDate: true } },
     },
     take: 5,
   });
@@ -389,7 +370,7 @@ async function clientLookup(term: string, scope: Scope): Promise<AssistantReply>
 
 // --------------------------------------------------- گلوگاه / مانیتورینگ
 async function bottleneckReport(scope: Scope): Promise<AssistantReply> {
-  const stats = await getChainStats(180);
+  const stats = await getChainStats(180, eventWhere(scope));
   const text = "⚙️ تحلیل مانیتورینگ فرایند:\n" + bottleneckSummaryText(stats);
   return {
     text,
@@ -411,7 +392,7 @@ async function bottleneckReport(scope: Scope): Promise<AssistantReply> {
 async function checklistSummary(scope: Scope): Promise<AssistantReply> {
   const runs = await db.checklistRun.findMany({
     where: { status: "در جریان", ...(scope.kind === "all" ? {} : { userId: scope.userId }) },
-    include: { items: { where: { done: false } } },
+    include: { items: { where: { done: false } }, template: { select: { title: true } } },
     orderBy: { createdAt: "desc" }, take: 6,
   });
   const pending = runs.reduce((a, r) => a + r.items.length, 0);
@@ -428,7 +409,7 @@ async function checklistSummary(scope: Scope): Promise<AssistantReply> {
 async function formsSummary(_scope: Scope): Promise<AssistantReply> {
   const [forms, subs] = await Promise.all([
     db.formDefinition.count({ where: { isActive: true } }),
-    db.formSubmission.count(),
+    db.formSubmission.count({ where: _scope.access.isAdmin ? {} : { OR: [{ userId: _scope.userId }, { createdById: _scope.userId }] } }),
   ]);
   return {
     text:
@@ -483,7 +464,7 @@ type Intent =
   | "services" | "finance" | "sessions" | "lookup" | "checklist" | "forms" | "simulate" | "thanks" | "unknown";
 
 function detectIntent(q: string, hasNameLike: boolean): Intent {
-  if (/^(سلام|درود|هی|های|hello|hi)\b/.test(q) || q.includes("خسته نباشید") || q.includes("وقت بخیر")) return "greet";
+  if (/^(سلام|درود|هی|های|hello|hi)(?:\s|$|[!،,.])/.test(q) || q.includes("خسته نباشید") || q.includes("وقت بخیر")) return "greet";
   if (/(ممنون|مرسی|تشکر|سپاس|thanks|thank you)/.test(q)) return "thanks";
   if (/(راهنما|کمک|چه کاری|چه سوال|بلدی|توانایی|کارهایی|چطور استفاده)/.test(q)) return "help";
   if (/(کیس|مورد).*(حاد)|حاد|بحران|خودکشی|خودزنی|مسکین|مسومیت|مسومیت|ems|اورژانس|فوری/.test(q)) return "acute";
@@ -501,17 +482,28 @@ function detectIntent(q: string, hasNameLike: boolean): Intent {
 }
 
 // ================================================================= پاسخ اصلی
-export async function askAssistant(question: string, user: ChatUser): Promise<AssistantReply> {
-  const scope = await scopeForUser(user);
+export async function askAssistant(question: string, user: ChatUser, scope: Scope): Promise<AssistantReply> {
   const q = normalize(question);
 
   // عبارت باقی‌مانده برای جستجوی متقاضی — حذف کلمات پرسشی
-  const STOP = /(کارتابل|متقاضی|پرونده|مراجع|جستجو|بگرد|پیدا کن|کد ملی|دنبال|اطلاعات|لطفا|میخوام|می‌خوام|نشان|بده|رو|را|که|با|از|در|روی|چیه|چیست|کجا|باز)/g;
-  const rest = q.replace(STOP, " ").replace(/\s+/g, " ").trim();
+  const stopWords = new Set(["کارتابل", "متقاضی", "پرونده", "مراجع", "جستجو", "بگرد", "دنبال",
+    "اطلاعات", "لطفا", "نشان", "بده", "رو", "را", "که", "با", "از", "در", "روی", "چیه", "چیست", "کجا", "باز", "شماره", "همراه"]);
+  const rest = q.replace(/پیدا کن|کد ملی|می ?خوام/g, " ").split(/[\s،؟?!:]+/)
+    .filter((word) => word && !stopWords.has(word)).join(" ");
   const hasNameLike = rest.length >= 3 && !/^\d+$/.test(rest);
 
   let reply: AssistantReply;
-  switch (detectIntent(q, hasNameLike)) {
+  const intent = detectIntent(q, hasNameLike);
+  const modules: Partial<Record<ReturnType<typeof detectIntent>, string>> = {
+    acute: "ems", bottleneck: "processes", summary: "dashboard", trend: "reports",
+    services: "reports", finance: "finance", checklist: "checklists", forms: "forms",
+    simulate: "processes", lookup: "cartable",
+  };
+  const module = modules[intent];
+  if (module && !hasModuleAccess(scope.access, module)) {
+    return { text: "نقش شما به این بخش دسترسی ندارد." };
+  }
+  switch (intent) {
     case "greet": reply = await welcome(user, scope); break;
     case "thanks": reply = { text: "خواهش می‌کنم 🌷 اگر چیز دیگری لازم بود در خدمتم.", quickReplies: quickRepliesFor(scope) }; break;
     case "help": reply = helpReply(scope); break;
@@ -529,10 +521,10 @@ export async function askAssistant(question: string, user: ChatUser): Promise<As
       payload: { links: [{ label: "شبیه‌سازی درخواست‌ها", href: "#/processes?tab=simulation" }] },
       quickReplies: quickRepliesFor(scope),
     }; break;
-    case "lookup": reply = rest.length >= 2 ? await clientLookup(rest, scope) : await clientLookup("", scope); break;
+    case "lookup": reply = rest.length >= 2 ? await clientLookup(rest, scope) : { text: "نام، کد ملی یا شمارهٔ همراه متقاضی را وارد کنید." }; break;
     default: {
       // موتور داخلی نشد — اگر LLM تنظیم شده باشد همان پاسخ می‌دهد، وگرنه راهنما
-      const snapshot = await briefSnapshot(scope);
+      const snapshot = hasModuleAccess(scope.access, "dashboard") ? await briefSnapshot(scope) : "{}";
       const llm = await llmFallback(question, snapshot);
       reply = llm
         ? { text: llm, quickReplies: quickRepliesFor(scope) }

@@ -1,15 +1,15 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
-import { ok, fail, resolveAccess, guardAction } from "@/lib/server";
+import { ok, fail, guardAction, eventScopeWhere, hasModuleAccess } from "@/lib/server";
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const acc = await resolveAccess(req);
-  if (!acc) return fail("UNAUTHORIZED", 401);
+  const { acc, error } = await guardAction(req, "events", "view");
+  if (error) return error;
   const { id } = await ctx.params;
   const eid = Number(id);
 
   const event = await db.event.findUnique({
-    where: { id: eid },
+    where: { id: eid, AND: [eventScopeWhere(acc)] },
     include: {
       user: { select: { id: true, name: true, family: true, nid: true, mobile: true, avatarColor: true, gender: true, education: { select: { name: true } } } },
       acceptor: { select: { id: true, name: true, family: true, consultantLevel: true, avatarColor: true } },
@@ -20,6 +20,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       comments: { orderBy: { dateTime: "desc" } },
       psychology: true,
       neuroFeedback: true,
+      headMap: true,
       medicines: true,
       disorders: true,
       reserves: { include: { event: false } },
@@ -27,12 +28,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   });
   if (!event) return fail("جلسه یافت نشد", 404);
 
-  // اسکوپ مشاور — فقط جلسات خودش
-  if (!acc.seeAllData && event.acceptorId !== acc.uid && event.supervisorId !== acc.uid && event.userId !== acc.uid)
-    return fail("این جلسه در پروندهٔ شما نیست", 403);
-
   // findFirst — eventId دیگر یونیک نیست (در دادهٔ legacy چند فرم EMS برای یک جلسه ثبت شده)
-  const ems = await db.eventsEms.findFirst({ where: { eventId: eid }, include: { comments: true } });
+  const ems = hasModuleAccess(acc, "ems") ? await db.eventsEms.findFirst({ where: { eventId: eid }, include: { comments: true } }) : null;
   // روابط نوروفیدبک/نقشهٔ سر یک‌به‌چند شدند — برای حفظ شکل پاسخ، اولین فرم برگردانده می‌شود
   const { neuroFeedback: nfList, headMap: hmList, ...eventRest } = event;
   const eventSingle = { ...eventRest, neuroFeedback: nfList?.[0] ?? null, headMap: hmList?.[0] ?? null };
@@ -52,7 +49,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const user = g.acc.user;
   const acc = g.acc;
 
-  const event = await db.event.findUnique({ where: { id: eid } });
+  const event = await db.event.findUnique({ where: { id: eid, AND: [eventScopeWhere(acc)] } });
   if (!event) return fail("جلسه یافت نشد", 404);
 
   if (action === "comment") {
@@ -65,9 +62,6 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 
   // ثبت انجام شدن جلسه (نسخهٔ ۶.۱۱) — پایان جلسه + ورود به چرخهٔ تایید + یادداشت اختیاری
   if (action === "complete") {
-    // فقط پذیرنده/ناظر جلسه، خودِ مراجع یا مدیر
-    if (!acc.seeAllData && event.acceptorId !== acc.uid && event.supervisorId !== acc.uid && event.userId !== acc.uid)
-      return fail("این جلسه در پروندهٔ شما نیست", 403);
     if (event.status === "تایید نهایی") return fail("این جلسه قبلاً تایید نهایی شده است");
     const doneAt = body.date ? new Date(body.date) : now;
     if (isNaN(doneAt.getTime())) return fail("تاریخ انجام نامعتبر است");

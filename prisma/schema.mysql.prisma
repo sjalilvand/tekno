@@ -130,6 +130,7 @@ model User {
   blocked        Boolean   @default(false)
   checked        Boolean   @default(false)
   avatarColor    String? @db.Text   // رنگ آواتار تولیدشده
+  avatarPhoto    String? @db.LongText
   consultantLevel Int?     // سطح ۱ تا ۵ برای مشاوران
   bio            String? @db.Text
 

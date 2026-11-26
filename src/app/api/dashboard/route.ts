@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
-import { ok, fail, resolveAccess, eventScopeWhere } from "@/lib/server";
+import { ok, fail, resolveAccess, eventScopeWhere, clientScopeWhere, scopeCenterIds } from "@/lib/server";
 import { cacheGet, cacheSet, rawScalar } from "@/lib/analytics";
 import { computeQuality, interpretKpi } from "@/lib/quality";
 
@@ -21,6 +21,7 @@ export async function GET(req: NextRequest) {
   const cached = cacheGet<Record<string, unknown>>(cacheKey);
   if (cached) return ok(cached);
 
+  const centerIds = await scopeCenterIds(acc);
   const evScope = acc.seeAllData ? {} : eventScopeWhere(acc);
 
   const now = new Date();
@@ -32,7 +33,7 @@ export async function GET(req: NextRequest) {
     try {
       return await fn();
     } catch (e) {
-      console.error("[dashboard] metric failed:", e?.message ?? e);
+      console.error("[dashboard] metric failed:", e instanceof Error ? e.message : e);
       return fallback;
     }
   }
@@ -50,12 +51,12 @@ export async function GET(req: NextRequest) {
     settled(() => db.event.count({ where: { ...evScope, status: { contains: "در انتظار" } } }), 0),
     settled(() => db.event.count({ where: { ...evScope, status: "رد شده" } }), 0),
     settled(() => db.event.count({ where: { ...evScope, status: "ناتمام" } }), 0),
-    settled(() => db.user.count(), 0),
-    settled(() => db.center.count({ where: { isEnabled: true } }), 0),
-    settled(() => db.user.count({ where: { roles: { some: { role: { title: { in: ["مشاور", "روانپزشک"] } } } } } }), 0),
-    settled(() => db.referr.count({ where: { status: "در انتظار" } }), 0),
-    settled(() => db.eventsEms.count({ where: { hadPaymentStatus: { in: ["در انتظار بررسی", "تایید شده"] } } }), 0),
-    settled(() => db.budget.findMany({ where: { isActive: true }, take: 6 }), []),
+    settled(() => db.user.count({ where: clientScopeWhere(acc) }), 0),
+    settled(() => acc.seeAllData || centerIds ? db.center.count({ where: { isEnabled: true, ...(centerIds ? { id: { in: centerIds } } : {}) } }) : Promise.resolve(0), 0),
+    settled(() => !acc.seeAllData ? Promise.resolve(0) : db.user.count({ where: { roles: { some: { role: { title: { in: ["مشاور", "روانپزشک"] } } } } } }), 0),
+    settled(() => !acc.seeAllData ? Promise.resolve(0) : db.referr.count({ where: { status: "در انتظار" } }), 0),
+    settled(() => db.eventsEms.count({ where: { event: evScope, hadPaymentStatus: { in: ["در انتظار بررسی", "تایید شده"] } } }), 0),
+    settled(() => !acc.seeAllData ? Promise.resolve([]) : db.budget.findMany({ where: { isActive: true }, take: 6 }), []),
     settled(() => db.event.count({ where: { ...evScope, startDate: { gte: monthAgo } } }), 0),
     settled(() => db.event.count({ where: { ...evScope, startDate: { gte: prevMonthStart, lt: monthAgo } } }), 0),
     settled(() => db.event.groupBy({ by: ["serviceId"], where: { ...evScope, status: "تایید نهایی" }, _count: true }), [] as { serviceId: number; _count: number }[]),

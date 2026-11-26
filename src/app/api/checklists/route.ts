@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
-import { getCurrentUser, ok, fail } from "@/lib/server";
+import { guardAction, ok, fail } from "@/lib/server";
 
 // =====================================================================
 // تیک‌های هوشمند — الگوها + اجراها + «تیک خودکار» بر اساس قواعد داده
@@ -123,13 +123,15 @@ async function evaluateAutoTicks(runId: number, userId: number | null, eventId: 
 
 // =====================================================================
 export async function GET(req: NextRequest) {
-  const user = await getCurrentUser(req);
-  if (!user) return fail("UNAUTHORIZED", 401);
+  const { acc, error } = await guardAction(req, "checklists", "view");
+  if (error) return error;
+  const scope = acc.isAdmin ? {} : { userId: acc.uid, eventId: null };
   await ensureTemplates();
 
   const [templates, runsRaw] = await Promise.all([
     db.checklistTemplate.findMany({ where: { isActive: true }, orderBy: { id: "asc" } }),
     db.checklistRun.findMany({
+      where: scope,
       include: {
         items: { orderBy: { id: "asc" } },
         template: { select: { title: true, key: true } },
@@ -147,6 +149,7 @@ export async function GET(req: NextRequest) {
   if (open.length) {
     // پس از تیک خودکار، دوباره بخوان
     const refreshed = await db.checklistRun.findMany({
+      where: scope,
       include: { items: { orderBy: { id: "asc" } }, template: { select: { title: true, key: true } } },
       orderBy: { createdAt: "desc" }, take: 80,
     });
@@ -184,21 +187,27 @@ function toRun(r: {
 }
 
 export async function POST(req: NextRequest) {
-  const user = await getCurrentUser(req);
-  if (!user) return fail("UNAUTHORIZED", 401);
   const body = await req.json().catch(() => null);
   if (!body?.action) return fail("BAD_REQUEST");
+
+  const action = body.action === "toggle" ? "edit" : body.action === "deleteRun" ? "delete" : "create";
+  const { acc, error } = await guardAction(req, "checklists", action);
+  if (error) return error;
+  const scope = acc.isAdmin ? {} : { userId: acc.uid, eventId: null };
 
   switch (body.action) {
     case "create": {
       await ensureTemplates();
       const tpl = await db.checklistTemplate.findUnique({ where: { key: String(body.templateKey ?? "") } });
-      if (!tpl) return fail("الگو یافت نشد", 404);
+      if (!tpl?.isActive) return fail("الگو یافت نشد", 404);
+      if (!acc.isAdmin && (body.eventId || (body.userId && Number(body.userId) !== acc.uid))) {
+        return fail("ثبت این چک‌لیست به دسترسی مدیر نیاز دارد", 403);
+      }
       const items = JSON.parse(tpl.items || "[]") as ItemDef[];
       const run = await db.checklistRun.create({
         data: {
           templateId: tpl.id,
-          userId: body.userId ? Number(body.userId) : null,
+          userId: body.userId ? Number(body.userId) : acc.uid,
           eventId: body.eventId ? Number(body.eventId) : null,
           title: body.title ? String(body.title).slice(0, 120) : null,
           items: { create: items.map((i) => ({ title: i.title, autoRule: i.autoRule ?? null })) },
@@ -208,12 +217,12 @@ export async function POST(req: NextRequest) {
       return ok({ id: run.id });
     }
     case "toggle": {
-      const item = await db.checklistRunItem.findUnique({ where: { id: Number(body.itemId) }, include: { run: true } });
+      const item = await db.checklistRunItem.findFirst({ where: { id: Number(body.itemId), run: scope } });
       if (!item) return fail("آیتم یافت نشد", 404);
       const done = Boolean(body.done);
       await db.checklistRunItem.update({
         where: { id: item.id },
-        data: { done, auto: false, doneAt: done ? new Date() : null, doneById: done ? user.id : null },
+        data: { done, auto: false, doneAt: done ? new Date() : null, doneById: done ? acc.uid : null },
       });
       const rest = await db.checklistRunItem.count({ where: { runId: item.runId, done: false } });
       await db.checklistRun.update({
@@ -224,11 +233,14 @@ export async function POST(req: NextRequest) {
     }
     case "deleteRun": {
       const runId = Number(body.runId);
-      await db.checklistRunItem.deleteMany({ where: { runId } });
-      await db.checklistRun.delete({ where: { id: runId } }).catch(() => null);
+      await db.$transaction([
+        db.checklistRunItem.deleteMany({ where: { runId, run: scope } }),
+        db.checklistRun.deleteMany({ where: { id: runId, ...scope } }),
+      ]);
       return ok();
     }
     case "suggest": {
+      if (!acc.isAdmin) return fail("پیشنهادهای سراسری به دسترسی مدیر نیاز دارد", 403);
       // شناسایی هوشمند موارد نیازمند چک‌لیست و ایجاد خودکار (بدون تکرار)
       await ensureTemplates();
       let created = 0;

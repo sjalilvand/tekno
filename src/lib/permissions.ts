@@ -87,7 +87,7 @@ export const SCOPE_ALL = "scope:all";
 //   ""       — خودکار: مطابق رفتار گذشته (مشاور فقط خودش، بقیه همه)
 // =====================================================================
 export const DATA_SCOPES = [
-  { key: "", label: "خودکار (مطابق گذشته)", hint: "نقش‌های مشاور فقط دادهٔ خودشان؛ سایر نقش‌ها همهٔ داده‌ها" },
+  { key: "", label: "خودکار", hint: "متقاضی پروندهٔ خودش و مشاور جلسات تحت مسئولیتش را می‌بیند" },
   { key: "all", label: "همهٔ داده‌ها", hint: "دیدن دادهٔ همهٔ استان‌ها و مراکز — فقط برای مدیر سامانه" },
   { key: "province", label: "دادهٔ یک استان", hint: "مدیر استان — همهٔ دادهٔ مشاوران و مراکز همان استان" },
   { key: "center", label: "دادهٔ یک مرکز/کلینیک", hint: "مدیر کلینیک — همهٔ دادهٔ همان کلینیک" },
@@ -149,16 +149,7 @@ export const FULL_ACCESS_ROLES = ["مدیر سامانه", "مدیر سیستم"
 export function isFullAccessTitle(title: string | null | undefined): boolean {
   const norm = (title ?? "").replace(/\u200c/g, " ").trim();
   if (!norm) return false;
-  return FULL_ACCESS_ROLES.some((f) => {
-    const fn = f.replace(/\u200c/g, " ");
-    let i = norm.indexOf(fn);
-    while (i !== -1) {
-      const after = norm[i + fn.length];
-      if (after === undefined || !/[\u0600-\u06FFa-zA-Z0-9]/.test(after)) return true;
-      i = norm.indexOf(fn, i + 1);
-    }
-    return false;
-  });
+  return FULL_ACCESS_ROLES.some((role) => role.toLowerCase() === norm.toLowerCase());
 }
 
 /** پیش‌تنظیم‌های آمادهٔ نقش — برای دکمه‌های سریع در ماتریس */

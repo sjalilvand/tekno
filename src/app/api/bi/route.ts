@@ -7,20 +7,19 @@
 //   • مشاور → فقط جلسات خودش (پذیرش‌شده یا ناظر)؛ نمودارهای سیستمی حذف می‌شوند
 // =====================================================================
 import { NextRequest } from "next/server";
-import { ok, fail, resolveAccess } from "@/lib/server";
+import { ok, fail, guardAction } from "@/lib/server";
 import { buildBiPayload } from "@/lib/bi-build";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const acc = await resolveAccess(req);
-  if (!acc) return fail("UNAUTHORIZED", 401);
+  const { acc, error } = await guardAction(req, "bi", "view");
+  if (error) return error;
   const sp = req.nextUrl.searchParams;
   try {
     const payload = await buildBiPayload(
       sp.get("provinceId"), sp.get("from"), sp.get("to"),
-      acc.seeAllData ? null : (acc.scope.kind === "self" ? acc.uid : null),
-      acc.seeAllData ? null : { provinces: acc.scope.provinces, centers: acc.scope.centers },
+      acc,
     );
     return ok(payload);
   } catch {

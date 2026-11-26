@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
-import { getCurrentUser, ok, fail } from "@/lib/server";
+import { guardAction, eventScopeWhere, ok, fail } from "@/lib/server";
 import { simulateEvent } from "@/lib/monitoring";
 import { jDate } from "@/lib/jalali";
 
@@ -11,14 +11,17 @@ import { jDate } from "@/lib/jalali";
 // =====================================================================
 
 export async function GET(req: NextRequest) {
-  const user = await getCurrentUser(req);
-  if (!user) return fail("UNAUTHORIZED", 401);
+  const { acc, error } = await guardAction(req, "processes", "view");
+  if (error) return error;
+  const scope = eventScopeWhere(acc);
   const sp = req.nextUrl.searchParams;
   const eventId = sp.get("eventId");
   const q = sp.get("q")?.trim() ?? "";
 
   if (eventId) {
-    const sim = await simulateEvent(Number(eventId));
+    const id = Number(eventId);
+    if (!Number.isSafeInteger(id) || id <= 0) return fail("شناسهٔ نامعتبر");
+    const sim = await simulateEvent(id, scope);
     if (!sim) return fail("جلسه یافت نشد", 404);
     return ok(sim);
   }
@@ -26,14 +29,14 @@ export async function GET(req: NextRequest) {
   // جستجوی جلسات — کد پیگیری، نام متقاضی یا آخرین جلسات فعال
   const digits = q.replace(/\D/g, "");
   const rows = await db.event.findMany({
-    where: q
+    where: { AND: [scope, q
       ? {
           OR: [
             ...(digits.length >= 3 ? [{ trackingCode: Number(digits) }, { id: Number(digits) || -1 }] : []),
             { user: { OR: [{ name: { contains: q } }, { family: { contains: q } }] } },
           ],
         }
-      : { status: { contains: "در انتظار" } },
+      : { status: { contains: "در انتظار" } }] },
     orderBy: { startDate: "desc" },
     take: 12,
     select: {

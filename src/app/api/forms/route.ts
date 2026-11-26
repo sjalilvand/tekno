@@ -1,6 +1,7 @@
+import { readFormAnswers, readFormFields, type FormField } from "@/lib/form-data";
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
-import { getCurrentUser, ok, fail } from "@/lib/server";
+import { guardAction, ok, fail } from "@/lib/server";
 
 // =====================================================================
 // فرم‌ساز — تعریف فرم‌های دلخواه سازمان
@@ -9,13 +10,12 @@ import { getCurrentUser, ok, fail } from "@/lib/server";
 // • PUT  : ویرایش {id, title, desc, fields, isActive}
 // =====================================================================
 
-type FieldDef = { key: string; label: string; type: string; required?: boolean; options?: string[] };
-
-function validateFields(fields: unknown): FieldDef[] | null {
+function validateFields(fields: unknown): FormField[] | null {
   if (!Array.isArray(fields) || fields.length === 0) return null;
-  const out: FieldDef[] = [];
+  const out: FormField[] = [];
   const seen = new Set<string>();
-  for (const f of fields as any[]) {
+  for (const f of fields) {
+    if (!f || typeof f !== "object") return null;
     const key = String(f.key ?? "").trim();
     const label = String(f.label ?? "").trim();
     const type = String(f.type ?? "text");
@@ -33,14 +33,15 @@ function validateFields(fields: unknown): FieldDef[] | null {
 }
 
 export async function GET(req: NextRequest) {
-  const user = await getCurrentUser(req);
-  if (!user) return fail("UNAUTHORIZED", 401);
+  const { acc, error } = await guardAction(req, "forms", "view");
+  if (error) return error;
+  const scope = acc.isAdmin ? {} : { OR: [{ createdById: acc.uid }, { userId: acc.uid }] };
   const tab = req.nextUrl.searchParams.get("tab");
 
   if (tab === "submissions") {
     const formId = req.nextUrl.searchParams.get("formId");
     const subs = await db.formSubmission.findMany({
-      where: formId ? { formId: Number(formId) } : {},
+      where: { ...scope, ...(formId ? { formId: Number(formId) } : {}) },
       orderBy: { createdAt: "desc" },
       take: 200,
       include: {
@@ -50,8 +51,8 @@ export async function GET(req: NextRequest) {
     return ok({
       submissions: subs.map((s) => ({
         id: s.id, formId: s.formId, formTitle: s.form.title,
-        fields: JSON.parse(s.form.fields || "[]"),
-        data: JSON.parse(s.data || "{}"),
+        fields: readFormFields(s.form.fields),
+        data: readFormAnswers(s.data),
         userId: s.userId, eventId: s.eventId, createdAt: s.createdAt,
       })),
     });
@@ -59,21 +60,22 @@ export async function GET(req: NextRequest) {
 
   const forms = await db.formDefinition.findMany({
     orderBy: { id: "desc" },
-    include: { submissions: { select: { id: true } } },
+    where: acc.isAdmin ? {} : { OR: [{ isActive: true }, { createdBy: acc.uid }] },
+    include: { _count: { select: { submissions: { where: scope } } } },
   });
   return ok({
     forms: forms.map((f) => ({
       id: f.id, title: f.title, desc: f.desc,
-      fields: JSON.parse(f.fields || "[]"),
+      fields: readFormFields(f.fields),
       isActive: f.isActive, createdAt: f.createdAt,
-      submissionsCount: f.submissions.length,
+      submissionsCount: f._count.submissions,
     })),
   });
 }
 
 export async function POST(req: NextRequest) {
-  const user = await getCurrentUser(req);
-  if (!user) return fail("UNAUTHORIZED", 401);
+  const { acc, error } = await guardAction(req, "forms", "create");
+  if (error) return error;
   const body = await req.json().catch(() => null);
   if (!body) return fail("BAD_REQUEST");
   const fields = validateFields(body.fields);
@@ -83,15 +85,15 @@ export async function POST(req: NextRequest) {
       title: String(body.title ?? "فرم بدون عنوان").slice(0, 120),
       desc: body.desc ? String(body.desc).slice(0, 500) : null,
       fields: JSON.stringify(fields),
-      createdBy: user.id,
+      createdBy: acc.uid,
     },
   });
   return ok({ id: form.id });
 }
 
 export async function PUT(req: NextRequest) {
-  const user = await getCurrentUser(req);
-  if (!user) return fail("UNAUTHORIZED", 401);
+  const { acc, error } = await guardAction(req, "forms", "edit");
+  if (error) return error;
   const body = await req.json().catch(() => null);
   if (!body?.id) return fail("BAD_REQUEST");
   const data: Record<string, unknown> = {};
@@ -103,6 +105,7 @@ export async function PUT(req: NextRequest) {
     if (!fields) return fail("فیلدهای فرم نامعتبر است");
     data.fields = JSON.stringify(fields);
   }
-  await db.formDefinition.update({ where: { id: Number(body.id) }, data });
+  const updated = await db.formDefinition.updateMany({ where: { id: Number(body.id), ...(acc.isAdmin ? {} : { createdBy: acc.uid }) }, data });
+  if (!updated.count) return fail("فرم یافت نشد", 404);
   return ok();
 }

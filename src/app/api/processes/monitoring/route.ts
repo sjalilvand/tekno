@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { getCurrentUser, ok, fail } from "@/lib/server";
+import { guardAction, eventScopeWhere, ok } from "@/lib/server";
 import { getChainStats, getCustomProcessStats } from "@/lib/monitoring";
 
 // =====================================================================
@@ -10,8 +10,8 @@ import { getChainStats, getCustomProcessStats } from "@/lib/monitoring";
 // =====================================================================
 
 export async function GET(req: NextRequest) {
-  const user = await getCurrentUser(req);
-  if (!user) return fail("UNAUTHORIZED", 401);
-  const [chain, custom] = await Promise.all([getChainStats(180), getCustomProcessStats()]);
+  const { acc, error } = await guardAction(req, "processes", "view");
+  if (error) return error;
+  const [chain, custom] = await Promise.all([getChainStats(180, eventScopeWhere(acc)), acc.seeAllData ? getCustomProcessStats() : []]);
   return ok({ chain, custom });
 }

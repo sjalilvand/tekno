@@ -133,7 +133,7 @@ function ShellWithRouter({
       case "settings": return <SettingsView />;
       case "integrations": return <IntegrationsView />;
       case "helps": return <HelpsView />;
-      case "profile": return <ProfileView user={user} refreshMe={refreshMe} />;
+      case "profile": return <ProfileView key={user.id} user={user} refreshMe={refreshMe} />;
       default: return <DashboardView />;
     }
   }, [route, user, refreshMe]);

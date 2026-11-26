@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
-import { ok, fail, params, resolveAccess, applyEventScope, guardAction, scopeCenterIds } from "@/lib/server";
+import { ok, fail, params, resolveAccess, applyEventScope, guardAction, scopeCenterIds, hasModuleAccess } from "@/lib/server";
 import { hashPassword } from "@/lib/server";
 import type { Prisma } from "@prisma/client";
 
@@ -16,6 +16,7 @@ const selectEvent = {
 export async function GET(req: NextRequest) {
   const acc = await resolveAccess(req);
   if (!acc) return fail("UNAUTHORIZED", 401);
+  if (!hasModuleAccess(acc, "events")) return fail("دسترسی به جلسات مجاز نیست", 403);
   const { q, status, serviceId, centerId, page, pageSize } = params(req);
   const view = req.nextUrl.searchParams.get("view") ?? "all"; // all | pending | done | rejected | undone
 

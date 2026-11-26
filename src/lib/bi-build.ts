@@ -1,3 +1,4 @@
+import { eventScopeBare, type AccessInfo } from "@/lib/server";
 // =====================================================================
 // داشبورد توصیفی مدیریتی — بازسازی کامل مطابق read_mysql/bi.py
 // ---------------------------------------------------------------
@@ -54,34 +55,15 @@ export type BiPayload = {
   budgetTable: { headers: string[]; rows: string[][] };
 };
 
-/**
- * counselorId — اگر مقدار داشته باشد، داشبورد فقط جلساتِ همان مشاور
- * (به‌عنوان پذیرنده یا ناظر) را حساب می‌کند؛ مدیر سامانه با null همهٔ داده را می‌بیند.
- * نسخهٔ ۶.۱۰ — scope: برای مدیر استان (provinces) یا مدیر کلینیک (centers)
- * دادهٔ همان حوزه حساب می‌شود؛ برای مشاور چندکلینیکی هم قابل استفاده است.
- */
-export type BiScope = { provinces?: number[]; centers?: number[] } | null;
-
-export async function buildBiPayload(provinceIdRaw: string | null, fromRaw: string | null, toRaw: string | null, counselorId?: number | null, scope?: BiScope): Promise<BiPayload> {
+export async function buildBiPayload(provinceIdRaw: string | null, fromRaw: string | null, toRaw: string | null, access: AccessInfo): Promise<BiPayload> {
   const provinceId = provinceIdRaw ? Number(provinceIdRaw) : null;
   const w = parseWindow(fromRaw, toRaw);
-  const scopeProvinces = scope?.provinces ?? [];
-  const scopeCenters = scope?.centers ?? [];
-  const scoped = Boolean(counselorId || scopeProvinces.length || scopeCenters.length);
-
-  const scopeTag = counselorId ? `u${counselorId}` : scoped ? `s${JSON.stringify({ p: scopeProvinces, c: scopeCenters })}` : "all";
+  const scoped = !access.seeAllData;
+  const scopeFrag = (alias: string) => eventScopeBare(access, alias);
+  const scopeTag = JSON.stringify(scopeFrag("e"));
   const ck = `bi:${windowKey(w, { provinceId, c: scopeTag })}`;
   const hit = cacheGet<Record<string, unknown>>(ck);
   if (hit) return { ...(hit as unknown as BiPayload), cached: true };
-
-  /** شرط اسکوپ جلسات — با پیشوند اختیاری ستون‌ها */
-  const scopeFrag = (pre: string): { sql: string; args: unknown[] } => {
-    const c = (name: string) => (pre ? `\`${pre}\`.\`${name}\`` : `\`${name}\``);
-    if (counselorId) return { sql: `(${c("acceptorId")} = ? OR ${c("supervisorId")} = ?)`, args: [counselorId, counselorId] };
-    if (scopeProvinces.length) return { sql: `${c("centerId")} IN (SELECT \`id\` FROM \`Centers\` WHERE \`provinceId\` IN (${scopeProvinces.map(() => "?").join(",")}))`, args: [...scopeProvinces] };
-    if (scopeCenters.length) return { sql: `${c("centerId")} IN (${scopeCenters.map(() => "?").join(",")})`, args: [...scopeCenters] };
-    return { sql: "1=1", args: [] };
-  };
 
   try {
     // ---------- شرط‌های مشترک جلسات ----------
@@ -171,7 +153,7 @@ export async function buildBiPayload(provinceIdRaw: string | null, fromRaw: stri
         scoped ? Promise.resolve([]) : rawRows(`SELECT r.\`status\` AS k, COUNT(*) AS c FROM \`Referrs\` r WHERE 1=1${provinceId ? " AND r.\`provinceId\` = ?" : ""} GROUP BY r.\`status\``, provinceId ? [provinceId] : []),
         scoped ? Promise.resolve([]) : rawRows(`SELECT s.\`status\` AS k, COUNT(*) AS c FROM \`SMS\` s GROUP BY s.\`status\``),
         scoped
-          ? rawRows(`SELECT ${sqlLocalDate("g.\`startDate\`")} AS d, COUNT(*) AS c FROM \`GroupEvents\` g WHERE g.\`startDate\` IS NOT NULL AND ${scopeFrag("g").sql} GROUP BY ${sqlLocalDate("g.\`startDate\`")} ORDER BY 1`, scopeFrag("g").args)
+          ? access.isCounselor && access.scope.kind === "self" ? rawRows(`SELECT ${sqlLocalDate("g.\`startDate\`")} AS d, COUNT(*) AS c FROM \`GroupEvents\` g WHERE g.\`startDate\` IS NOT NULL AND g.\`acceptorId\` = ? GROUP BY ${sqlLocalDate("g.\`startDate\`")} ORDER BY 1`, [access.uid]) : Promise.resolve([])
           : rawRows(`SELECT ${sqlLocalDate("g.\`startDate\`")} AS d, COUNT(*) AS c FROM \`GroupEvents\` g WHERE g.\`startDate\` IS NOT NULL GROUP BY ${sqlLocalDate("g.\`startDate\`")} ORDER BY 1`),
       ]);
 

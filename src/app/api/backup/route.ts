@@ -1,78 +1,99 @@
-// =====================================================================
-// به‌روزرسانی داده با پشتیبان جدید — صف کار ایمپورت در پس‌زمینه
-// ---------------------------------------------------------------
-//  POST { source, mode } → ساخت ImportJob و اجرای اسکریپت انتقال
-//  (prisma/import-sqlite-to-mysql.mts) در پس‌زمینه با child_process
-//  GET → وضعیت اتصال دیتابیس، کارهای اخیر و پیشرفت لحظه‌ای
-//  نکته: پشتیبان واقعی ۱.۵ گیگابایتی از طریق مسیر سرور خوانده می‌شود
-//  (آپلود مرورگر برای این حجم مناسب نیست) — فایل باید روی همان سرور باشد.
-// =====================================================================
 import { NextRequest } from "next/server";
-import { spawn } from "child_process";
-import fs from "node:fs";
+import { spawn } from "node:child_process";
+import fs from "node:fs/promises";
 import path from "node:path";
 import { db } from "@/lib/db";
-import { getCurrentUser, ok, fail, safeJson } from "@/lib/server";
+import { guardAdmin, ok, fail } from "@/lib/server";
 import { dbProvider } from "@/lib/analytics";
 
-function mysqlUrlFromEnv(): string {
+function mysqlUrlFromEnv() {
   return process.env.DATABASE_URL_MYSQL ?? process.env.MYSQL_URL ?? process.env.DATABASE_URL ?? "";
 }
 
-function maskedUrl(url: string): { engine: string; target: string } {
-  try {
-    const u = new URL(url);
-    const engine = u.protocol.replace(":", "");
-    return { engine, target: `${u.hostname}:${u.port ?? ""}/${u.pathname.replace("/", "")} (کاربر: ${u.username || "—"})` };
-  } catch {
-    return { engine: "نامشخص", target: "—" };
-  }
+function backupRoots() {
+  return process.env.BACKUP_DIR
+    ? [path.resolve(process.env.BACKUP_DIR)]
+    : [path.resolve("data"), path.resolve("..", "data"), path.resolve("..", "..", "..", "data"), "D:\\Projects\\rahe_zendegi\\data"];
+}
+
+async function backupCandidates() {
+  const lists = await Promise.all(backupRoots().map(async (root) => {
+    try {
+      const directory = await fs.realpath(root);
+      const entries = await fs.readdir(directory, { withFileTypes: true });
+      return await Promise.all(entries
+        .filter((entry) => entry.isFile() && /\.(sqlite|db)$/i.test(entry.name))
+        .map(async (entry) => {
+          const file = path.join(directory, entry.name);
+          try {
+            const stat = await fs.stat(file);
+            return { path: file, sizeMb: Math.round((stat.size / 1048576) * 10) / 10 };
+          } catch { return null; }
+        }));
+    } catch { return []; }
+  }));
+  return lists.flat().filter((item) => item !== null);
 }
 
 export async function GET(req: NextRequest) {
-  const user = await getCurrentUser(req);
-  if (!user) return fail("UNAUTHORIZED", 401);
-  const jobs = await db.importJob.findMany({ orderBy: { startedAt: "desc" }, take: 10 });
-  const { engine, target } = maskedUrl(mysqlUrlFromEnv());
-  // فایل‌های پشتیبان محتمل در DataDir — پیشنهاد مسیر
-  const cwd = process.cwd();
-  const candidates = ["D:\\Projects\\rahe_zendegi\\data", path.join(cwd, "..", "data"), path.join(cwd, "data")]
-    .map((d) => {
-      try {
-        return fs.readdirSync(d).filter((f) => /\.(sqlite|db|sql)$/i.test(f)).map((f) => path.join(d, f));
-      } catch { return []; }
-    })
-    .flat()
-    .slice(0, 10)
-    .map((p) => ({ path: p, sizeMb: Math.round((fs.statSync(p).size / 1048576) * 10) / 10 }));
-  return ok({ jobs, db: { engine, target, provider: dbProvider() }, candidates });
+  const { error } = await guardAdmin(req);
+  if (error) return error;
+  const [jobs, candidates] = await Promise.all([
+    db.importJob.findMany({ orderBy: { startedAt: "desc" }, take: 10 }),
+    backupCandidates(),
+  ]);
+  const provider = dbProvider();
+  return ok({ jobs, db: { engine: provider, target: "—", provider }, candidates: candidates.slice(0, 10) });
 }
 
 export async function POST(req: NextRequest) {
-  const user = await getCurrentUser(req);
-  if (!user) return fail("UNAUTHORIZED", 401);
+  const { acc, error } = await guardAdmin(req);
+  if (error) return error;
+  const body = await req.json().catch(() => null);
+  const requestedSource = typeof body?.source === "string" ? path.resolve(body.source.trim()) : "";
+  const mode = body?.mode === "truncate" ? "truncate" : "append";
+  const candidates = await backupCandidates();
+  const source = candidates.find((file) => file.path === requestedSource)?.path;
+  if (!source) return fail("یک فایل SQLite یا DB از پوشهٔ پشتیبان سرور انتخاب کنید");
+  const mysqlUrl = mysqlUrlFromEnv();
+  if (!/^mysql:\/\//i.test(mysqlUrl)) return fail("این ابزار به اتصال MySQL نیاز دارد");
+
+  const roots = [process.cwd(), path.resolve("..", "..")];
+  let root: string | undefined;
+  for (const candidate of roots) {
+    try {
+      await fs.access(path.join(candidate, "prisma", "import-sqlite-to-mysql.mts"));
+      root = candidate;
+      break;
+    } catch { /* محل اجرای بعدی */ }
+  }
+  if (!root) return fail("اسکریپت انتقال در نصب سرور یافت نشد", 503);
+
+  const job = await db.importJob.create({ data: { source, mode, status: "running", byUserId: acc.uid } });
+  const prefix = path.join(path.dirname(source), `import_job_${job.id}`);
+  const finish = async (code: number | null) => {
+    await db.importJob.update({
+      where: { id: job.id },
+      data: { status: code === 0 ? "done" : "failed", progress: code === 0 ? 100 : 0, finishedAt: new Date() },
+    }).catch((err) => console.error("[backup] job update failed", err.code));
+  };
   try {
-    const body = await req.json();
-    const source = String(body.source ?? "").trim();
-    const mode = body.mode === "truncate" ? "truncate" : "append";
-    if (!source) return fail("مسیر فایل پشتیبان لازم است");
-    if (!/\.(sqlite|db|sql)$/i.test(source)) return fail("فقط فایل SQLite/DB پشتیبانی می‌شود (پشتیبان سامانهٔ قبلی app.sqlite)");
-    if (!fs.existsSync(source)) return fail(`فایل در سرور پیدا نشد: ${source}`);
-    const mysqlUrl = mysqlUrlFromEnv();
-    if (!mysqlUrl) return fail("رشتهٔ اتصال MySQL در تنظیمات سامانه یافت نشد");
-    const job = await db.importJob.create({ data: { source, mode, status: "running", byUserId: user.id } });
-    // اجرای پس‌زمینه — خروجی اسکریپت به فایل لاگ کنار پشتیبان نوشته می‌شود
-    const logFile = path.join(path.dirname(source), `import_job_${job.id}.log`);
-    const child = spawn(process.execPath, [
-      path.join(process.cwd(), "prisma", "import-sqlite-to-mysql.mts"),
-      "--source", source,
-      "--mysql", mysqlUrl,
-      "--mode", mode,
-      "--resume",
-    ], { cwd: process.cwd(), detached: true, stdio: ["ignore", fs.openSync(logFile, "a"), fs.openSync(logFile, "a")] });
-    child.unref();
-    return ok(safeJson({ job, logFile }));
-  } catch (e) {
-    return fail((e as Error).message ?? "خطا در شروع به‌روزرسانی");
+    const log = await fs.open(`${prefix}.log`, "w", 0o600);
+    try {
+      const child = spawn(process.execPath, [
+        "--import", "tsx", path.join(root, "prisma", "import-sqlite-to-mysql.mts"),
+        "--source", source, "--mode", mode === "append" ? "merge" : mode,
+        "--status-file", `${prefix}.json`,
+        "--exclude", "Sessions,Roles,UserRoles,UserCenters,ApiTokens,UserMFA,UserPasskeys,ImportJobs,Settings,ChatMessages",
+      ], { cwd: root, env: { ...process.env, MYSQL_URL: mysqlUrl }, stdio: ["ignore", log.fd, log.fd] });
+      child.once("error", () => { void finish(null); });
+      child.once("exit", (code) => { void finish(code); });
+    } finally {
+      await log.close();
+    }
+    return ok({ job });
+  } catch {
+    await finish(null);
+    return fail("شروع انتقال ممکن نشد", 500);
   }
 }

@@ -115,7 +115,7 @@ export function BackupView() {
               <Select value={mode} onValueChange={setMode}>
                 <SelectTrigger className="h-9 text-sm"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="append">ادغام و به‌روزرسانی (توصیه‌شده — رکوردهای تکراری جایگزین می‌شوند)</SelectItem>
+                  <SelectItem value="append">ادغام و به‌روزرسانی بر اساس شناسه</SelectItem>
                   <SelectItem value="truncate">پاکسازی کامل و جایگزینی (دادهٔ فعلی حذف می‌شود!)</SelectItem>
                 </SelectContent>
               </Select>

@@ -4,7 +4,7 @@ import { scryptSync, randomBytes, timingSafeEqual, createHash } from "crypto";
 import { NextRequest } from "next/server";
 import type { Prisma } from "@prisma/client";
 import {
-  parseRolePermissions, FULL_ACCESS_ROLES, ADMIN_TITLE_RE, COUNSELOR_TITLE_RE, SCOPED_MANAGER_TITLE_RE, isFullAccessTitle,
+  parseRolePermissions, PERM_PRESETS, COUNSELOR_TITLE_RE, SCOPED_MANAGER_TITLE_RE, isFullAccessTitle,
   hasPermission, canAction, actionLabel, SCOPE_ALL, type PermAction,
 } from "@/lib/permissions";
 
@@ -71,7 +71,7 @@ export async function getSessionUser(req: NextRequest) {
   if (!token) return null;
   // findFirst — توکن دیگر یونیک نیست (دادهٔ legacy توکن تکراری دارد)
   const session = await db.session.findFirst({ where: { token }, include: { user: true } });
-  if (!session) return null;
+  if (!session || session.user.blocked) return null;
   return session.user;
 }
 
@@ -88,7 +88,7 @@ export async function getCurrentUser(req: NextRequest) {
     const baseAdmin = await isAdminUser(base.id);
     if (baseAdmin) {
       const target = await db.user.findUnique({ where: { id: Number(actas) } });
-      if (target) return target;
+      if (target && !target.blocked) return target;
     }
   }
   return base;
@@ -164,7 +164,10 @@ async function resolveDataScope(
   let hasProvinceRole = false;
 
   for (const ur of urs) {
-    const ds = (ur.role as { dataScope?: string | null } | null)?.dataScope ?? null;
+    const title = ur.role.title;
+    const ds = ur.role.dataScope || (SCOPED_MANAGER_TITLE_RE.test(title)
+      ? (title.includes("استان") ? "province" : "center")
+      : null);
     if (ds === "all") return ALL_SCOPE;
     if (ds === "province") {
       hasProvinceRole = true;
@@ -188,40 +191,27 @@ async function resolveDataScope(
     return { kind: "province", provinces: [...provinces], centers: [] };
   }
   if (hasCenterRole) {
+    if (!centers.size && SCOPED_MANAGER_TITLE_RE.test(urs.map(({ role }) => role.title).join(" "))) {
+      const managed = await db.event.findMany({ where: { centerAdminId: user.id }, distinct: ["centerId"], select: { centerId: true } });
+      for (const { centerId } of managed) if (centerId) centers.add(centerId);
+    }
     if (!centers.size) for (const c of memberIds) centers.add(c);
     if (!centers.size) return SELF_SCOPE; // مدیر مرکز بدون مرکز تعیین‌شده — امن‌ترین حالت
     return { kind: "center", provinces: [], centers: [...centers] };
   }
-  // رفتار خودکار گذشته: نقش‌های مشاور فقط دادهٔ خودشان؛ سایر نقش‌ها همه‌چیز
+  // در دامنهٔ شخصی، مشاور به جلسات تحت مسئولیت خود دسترسی دارد.
   const isCounselor = urs.some((ur) => COUNSELOR_TITLE_RE.test(ur.role?.title ?? ""));
   if (isCounselor) return { kind: "self", provinces: [], centers: [...memberIds] };
-  return ALL_SCOPE;
+  return SELF_SCOPE;
 }
 
 /** نقش‌های فعال کاربر (غیرمعلق و بدون تاریخ انقضا) */
 export async function activeRolesOf(userId: number) {
+  const now = new Date();
   return db.userRole.findMany({
-    where: { userId, isSuspended: false, OR: [{ endDate: null }, { endDate: { gt: new Date() } }] },
+    where: { userId, isSuspended: false, startDate: { lte: now }, OR: [{ endDate: null }, { endDate: { gt: now } }] },
     include: { role: { select: { id: true, title: true, permissions: true, dataScope: true } } },
   });
-}
-
-// ------------------------------------------------------------------
-// تشخیص مدیر — نسخهٔ ۶.۶ (سه لایه):
-//   ۱) نقش فعال با عنوان مدیریتی یا کلید "*" در ماتریس دسترسی
-//   ۲) مشخصات خودِ کاربر — حساب‌های قدیمی که «مدیر سامانه» در نام یا
-//      نام‌خانوادگی‌شان است و هیچ رکورد نقشی ندارند
-//   ۳) اگر جدول نقش‌ها به‌کلی خالی باشد، اولین کاربر سامانه = مدیر
-// ------------------------------------------------------------------
-
-/** الگوی سخت‌گیرانه برای مشخصات شخصی — «مدیری»/«مدیرزاده» مدیر حساب نمی‌شوند */
-const ADMIN_SELF_RE = /مدیر\s*(سامانه|سیستم|کل|ارشد|فنی|عامل|مرکز|کلینیک)|sysadmin|superuser|administrator|^admin$/i;
-
-/** آیا نام/نام‌خانوادگی/نام‌کاربری خودِ کاربر نشانهٔ مدیر بودن است؟ */
-export function selfAdminSignal(u: { name?: string | null; family?: string | null; username?: string | null }): boolean {
-  const hay = `${u.name ?? ""} ${u.family ?? ""}`.trim();
-  if (hay && ADMIN_SELF_RE.test(hay)) return true;
-  return /^(admin|administrator|sysadmin|root)$/i.test((u.username ?? "").trim());
 }
 
 /** در پایگاه‌های قدیمی بدون هیچ نقشی، اولین کاربر (کوچک‌ترین id) مدیر است */
@@ -232,22 +222,17 @@ async function legacyFirstAdminId(): Promise<number | null> {
   return first?.id ?? null;
 }
 
-/** آیا این کاربر مدیر است؟ (نقش، مشخصات شخصی یا جانشین اولین کاربر)
- *  نسخهٔ ۶.۱۰ — نقش‌های «مدیر استان/کلینیک/مرکز» ادمین کامل حساب نمی‌شوند؛
- *  دسترسی‌شان از دامنهٔ دادهٔ نقش (dataScope) تعیین می‌شود. */
-export async function isAdminUser(userId: number): Promise<boolean> {
-  const urs = await activeRolesOf(userId);
-  const roleAdmin = urs.some((ur) => {
-    const t = ur.role?.title ?? "";
-    if (isFullAccessTitle(t)) return true;
-    if (SCOPED_MANAGER_TITLE_RE.test(t)) return false; // مدیر محدود — نه ادمین
-    return ADMIN_TITLE_RE.test(t) || (parseRolePermissions((ur.role as { permissions?: string | null })?.permissions ?? null)?.includes("*") ?? false);
+function hasAdministratorRole(roles: Awaited<ReturnType<typeof activeRolesOf>>) {
+  return roles.some(({ role }) => {
+    if (["province", "center", "self"].includes(role.dataScope ?? "")) return false;
+    if (SCOPED_MANAGER_TITLE_RE.test(role.title)) return false;
+    return isFullAccessTitle(role.title) || Boolean(parseRolePermissions(role.permissions)?.includes("*"));
   });
-  if (roleAdmin) return true;
-  const u = await db.user.findUnique({ where: { id: userId }, select: { name: true, family: true, username: true } });
-  if (u && selfAdminSignal(u)) return true;
-  const firstId = await legacyFirstAdminId();
-  return firstId !== null && firstId === userId;
+}
+
+export async function isAdminUser(userId: number): Promise<boolean> {
+  const roles = await activeRolesOf(userId);
+  return hasAdministratorRole(roles) || (await legacyFirstAdminId()) === userId;
 }
 
 /** حل کامل دسترسی درخواست — هویت مؤثر + نقش‌ها + ماتریس + اسکوپ داده */
@@ -262,14 +247,17 @@ export async function resolveAccess(req: NextRequest): Promise<AccessInfo | null
 
   const urs = await activeRolesOf(user.id);
   const titles = urs.map((ur) => ur.role?.title ?? "");
-  const permLists = urs.map((ur) => parseRolePermissions((ur.role as { permissions?: string | null })?.permissions ?? null));
-  const isFull =
-    titles.some((t) => isFullAccessTitle(t)) ||
-    (titles.some((t) => ADMIN_TITLE_RE.test(t)) && !titles.every((t) => !ADMIN_TITLE_RE.test(t) || SCOPED_MANAGER_TITLE_RE.test(t))) ||
-    permLists.some((p) => p?.includes("*")) ||
-    selfAdminSignal(user) ||
-    (await legacyFirstAdminId()) === user.id;
-  const perms: string[] | null = isFull ? ["*"] : permLists.some((p) => p === null) ? null : [...new Set(permLists.flatMap((p) => p ?? []))];
+  const permLists = urs.map(({ role }) => parseRolePermissions(role.permissions)?.filter((permission) =>
+    permission !== "*" && (permission !== SCOPE_ALL || !["province", "center", "self"].includes(role.dataScope ?? ""))
+  ) ?? (
+    COUNSELOR_TITLE_RE.test(role.title)
+      ? PERM_PRESETS.find((preset) => preset.key === "consultant")?.modules ?? []
+      : SCOPED_MANAGER_TITLE_RE.test(role.title)
+        ? ["events", "reserves", "bi", "processes", "reports", "forms", "checklists", "messages", "ems"]
+        : []
+  ));
+  const isFull = hasAdministratorRole(urs) || (await legacyFirstAdminId()) === user.id;
+  const perms = isFull ? ["*"] : [...new Set(["dashboard", "profile", "helps", "cartable", "tickets", ...permLists.flat()])];
   const isAdmin = isFull;
   const isCounselor = !isAdmin && titles.some((t) => COUNSELOR_TITLE_RE.test(t));
   const scope = await resolveDataScope(user, urs, perms, isAdmin);
@@ -285,6 +273,7 @@ export function eventScopeWhere(acc: AccessInfo): Prisma.EventWhereInput {
   const s = acc.scope;
   if (s.kind === "province" && s.provinces.length) return { center: { provinceId: { in: s.provinces } } };
   if (s.kind === "center" && s.centers.length) return { centerId: { in: s.centers } };
+  if (!acc.isCounselor) return { userId: acc.uid };
   return { OR: [{ acceptorId: acc.uid }, { supervisorId: acc.uid }] };
 }
 
@@ -302,6 +291,7 @@ export function eventScopeSql(acc: AccessInfo, alias = "e"): { clause: string; a
     const ph = s.centers.map(() => "?").join(",");
     return { clause: ` AND ${col("centerId")} IN (${ph})`, args: [...s.centers] };
   }
+  if (!acc.isCounselor) return { clause: ` AND ${col("userId")} = ?`, args: [acc.uid] };
   return { clause: ` AND (${col("acceptorId")} = ? OR ${col("supervisorId")} = ?)`, args: [acc.uid, acc.uid] };
 }
 
@@ -326,6 +316,7 @@ export function clientScopeWhere(acc: AccessInfo): Prisma.UserWhereInput {
   if (s.kind === "center" && s.centers.length) {
     return { eventsAsClient: { some: { centerId: { in: s.centers } } } };
   }
+  if (!acc.isCounselor) return { id: acc.uid };
   return {
     OR: [
       { id: acc.uid },
@@ -350,6 +341,7 @@ export function clientScopeSql(acc: AccessInfo, alias = "u"): { clause: string; 
     const ph = s.centers.map(() => "?").join(",");
     return { clause: ` AND ${a}.\`id\` IN (SELECT e.\`userId\` FROM \`Events\` e WHERE e.\`centerId\` IN (${ph}))`, args: [...s.centers] };
   }
+  if (!acc.isCounselor) return { clause: ` AND ${a}.\`id\` = ?`, args: [acc.uid] };
   return { clause: ` AND (${a}.\`id\` = ? OR ${a}.\`id\` IN (SELECT e.\`userId\` FROM \`Events\` e WHERE e.\`acceptorId\` = ? OR e.\`supervisorId\` = ?))`, args: [acc.uid, acc.uid, acc.uid] };
 }
 
@@ -368,7 +360,7 @@ export async function scopeCenterIds(acc: AccessInfo): Promise<number[] | null> 
 /** الحاق امن شرط اسکوپ به where موجود (با AND — تا OR جستجو خراب نشود) */
 export function applyEventScope<T extends { AND?: object[] }>(where: T, acc: AccessInfo): T {
   const scope = eventScopeWhere(acc);
-  if (!scope.OR) return where;
+  if (acc.seeAllData) return where;
   where.AND = [...(where.AND ?? []), scope];
   return where;
 }

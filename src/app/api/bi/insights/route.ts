@@ -12,7 +12,7 @@
 // (به‌عنوان پذیرنده یا ناظر)؛ مدیر و کاربران با دسترسی کل همهٔ داده را می‌بینند.
 // =====================================================================
 import { NextRequest } from "next/server";
-import { ok, fail, resolveAccess, eventScopeSql, eventScopeBare } from "@/lib/server";
+import { ok, fail, guardAction, eventScopeSql, eventScopeBare } from "@/lib/server";
 import {
   cacheGet, cacheSet, rawRows, rawScalar, sqlLocalDate, sqlLocalHour, parseWindow, jalaliMonthly,
   windowKey, dbProvider, num,
@@ -38,17 +38,16 @@ function sqlDaysAgo(nDays: number): string {
 }
 
 export async function GET(req: NextRequest) {
-  const acc = await resolveAccess(req);
-  if (!acc) return fail("UNAUTHORIZED", 401);
+  const { acc, error } = await guardAction(req, "bi", "view");
+  if (error) return error;
   // دامنهٔ داده (نسخهٔ ۶.۱۰) — مشاور: جلسات خودش | مدیر استان/کلینیک: حوزهٔ خود
-  const counselorId = acc.seeAllData ? null : (acc.scope.kind === "self" ? acc.uid : null);
   const scoped = !acc.seeAllData;
   const sp = req.nextUrl.searchParams;
   const centerIdRaw = sp.get("centerId");
   const centerId = centerIdRaw ? Number(centerIdRaw) : null;
   const w = parseWindow(sp.get("from"), sp.get("to"));
 
-  const scopeTag = counselorId ? `u${counselorId}` : scoped ? `s${JSON.stringify(acc.scope)}` : "all";
+  const scopeTag = JSON.stringify(eventScopeSql(acc));
   const ck = `insights:${windowKey(w, { centerId, c: scopeTag })}`;
   const hit = cacheGet<Record<string, unknown>>(ck);
   if (hit) return ok({ ...hit, cached: true });

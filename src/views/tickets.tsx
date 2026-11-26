@@ -1,7 +1,7 @@
 "use client";
 // تیکت پشتیبانی
 import * as React from "react";
-import { PageHeader, DataTable, StatusBadge, NameAvatar, Column, LoadingView, SectionCard } from "@/components/shared";
+import { PageHeader, DataTable, StatusBadge, NameAvatar, Column, SectionCard } from "@/components/shared";
 import { faNum, jDateTime } from "@/lib/jalali";
 import { api, useQuery } from "@/lib/client";
 import { LifeBuoy, Plus, Clock, CheckCircle2, CircleDot } from "lucide-react";
@@ -21,13 +21,24 @@ type Ticket = {
 
 export function TicketsView() {
   const { toast } = useToast();
-  const { data, loading, refetch } = useQuery<{ tickets: Ticket[] }>(() => api("/api/tickets"), []);
+  const [statusFilter, setStatusFilter] = React.useState("all");
+  const [search, setSearch] = React.useState("");
+  const { data, loading, refetch, error } = useQuery<{ tickets: Ticket[]; canManage: boolean; counts: Record<string, number> }>(() => {
+    const query = new URLSearchParams({ q: search });
+    if (statusFilter !== "all") query.set("status", statusFilter);
+    return api(`/api/tickets?${query}`);
+  }, [search, statusFilter]);
   const [open, setOpen] = React.useState(false);
   const [form, setForm] = React.useState({ subject: "", text: "", priority: "متوسط" });
 
   const create = async () => {
     if (!form.subject.trim()) return;
-    await api("/api/tickets", { method: "POST", body: JSON.stringify(form) });
+    try {
+      await api("/api/tickets", { method: "POST", body: JSON.stringify(form) });
+    } catch (error) {
+      toast({ title: (error as Error).message, variant: "destructive" });
+      return;
+    }
     toast({ title: "تیکت شما ثبت شد" });
     setOpen(false);
     setForm({ subject: "", text: "", priority: "متوسط" });
@@ -35,14 +46,19 @@ export function TicketsView() {
   };
 
   const setStatus = async (id: number, status: string) => {
-    await api("/api/tickets", { method: "PATCH", body: JSON.stringify({ id, status }) });
+    try {
+      await api("/api/tickets", { method: "PATCH", body: JSON.stringify({ id, status }) });
+    } catch (error) {
+      toast({ title: (error as Error).message, variant: "destructive" });
+      return;
+    }
     toast({ title: "وضعیت تیکت تغییر کرد" });
     refetch();
   };
 
-  const open_ = data?.tickets.filter((t) => t.status === "باز").length ?? 0;
-  const doing = data?.tickets.filter((t) => t.status === "در حال بررسی").length ?? 0;
-  const closed = data?.tickets.filter((t) => t.status === "بسته").length ?? 0;
+  const open_ = data?.counts["باز"] ?? 0;
+  const doing = data?.counts["در حال بررسی"] ?? 0;
+  const closed = data?.counts["بسته"] ?? 0;
 
   const columns: Column<Ticket>[] = [
     {
@@ -71,7 +87,7 @@ export function TicketsView() {
     { header: "وضعیت", cell: (t) => <StatusBadge status={t.status} /> },
     {
       header: "عملیات",
-      cell: (t) => (
+      cell: (t) => data?.canManage ? (
         <div className="flex gap-1">
           {t.status !== "در حال بررسی" && t.status !== "بسته" && (
             <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={(e) => { e.stopPropagation(); setStatus(t.id, "در حال بررسی"); }}>بررسی</Button>
@@ -80,7 +96,7 @@ export function TicketsView() {
             <Button size="sm" variant="outline" className="h-7 text-[11px] text-emerald-600" onClick={(e) => { e.stopPropagation(); setStatus(t.id, "بسته"); }}>بستن</Button>
           )}
         </div>
-      ),
+      ) : null,
     },
   ];
 
@@ -88,7 +104,7 @@ export function TicketsView() {
     <div>
       <PageHeader
         title="تیکت پشتیبانی"
-        subtitle="مدیریت درخواست‌های پشتیبانی کاربران"
+        subtitle={data?.canManage ? "مدیریت درخواست‌های پشتیبانی کاربران" : "ثبت و پیگیری درخواست‌های پشتیبانی من"}
         icon={<LifeBuoy className="h-5 w-5" />}
         actions={
           <Button className="gap-1.5" size="sm" onClick={() => setOpen(true)}>
@@ -103,6 +119,17 @@ export function TicketsView() {
         <SectionCard bodyClass="p-4"><MiniCount icon={<CheckCircle2 className="h-4 w-4 text-emerald-500" />} label="بسته" value={closed} /></SectionCard>
       </div>
 
+      <div className="mb-3 flex flex-wrap gap-2">
+        <Input className="max-w-xs" value={search} onChange={(event) => setSearch(event.target.value)} aria-label="جست‌وجوی موضوع تیکت" placeholder="جست‌وجوی موضوع تیکت" />
+        <Select value={statusFilter} onValueChange={setStatusFilter}>
+          <SelectTrigger className="w-40" aria-label="فیلتر وضعیت تیکت"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">همهٔ وضعیت‌ها</SelectItem>
+            {["باز", "در حال بررسی", "بسته"].map((status) => <SelectItem key={status} value={status}>{status}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>
+      {error && <p role="alert" className="mb-3 text-sm text-destructive">{error}</p>}
       <div className="rounded-2xl border bg-card shadow-sm">
         <DataTable columns={columns} rows={data?.tickets ?? []} loading={loading} emptyText="تیکتی ثبت نشده است" />
       </div>

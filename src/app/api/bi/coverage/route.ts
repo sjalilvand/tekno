@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
-import { ok, fail, resolveAccess, eventScopeWhere } from "@/lib/server";
+import { ok, guardAction, eventScopeWhere } from "@/lib/server";
 
 // =====================================================================
 // پوشش داده‌ها — تعداد رکورد و بازهٔ تاریخ هر منبع
@@ -10,8 +10,8 @@ import { ok, fail, resolveAccess, eventScopeWhere } from "@/lib/server";
 // =====================================================================
 
 export async function GET(req: NextRequest) {
-  const acc = await resolveAccess(req);
-  if (!acc) return fail("UNAUTHORIZED", 401);
+  const { acc, error } = await guardAction(req, "bi", "view");
+  if (error) return error;
   const seeAll = acc.seeAllData;
   const evScope = eventScopeWhere(acc);
   const uid = acc.uid;

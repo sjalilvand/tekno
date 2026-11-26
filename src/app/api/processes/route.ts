@@ -1,7 +1,6 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
-import { getCurrentUser, ok, fail } from "@/lib/server";
-import { jDate } from "@/lib/jalali";
+import { guardAction, guardAdmin, ok, fail } from "@/lib/server";
 
 // =====================================================================
 // فرایندهای سفارشی — تعریف و نمونه‌های اجرا
@@ -30,17 +29,17 @@ function parseSteps(raw: unknown): StepDef[] | null {
 }
 
 export async function GET(req: NextRequest) {
-  const user = await getCurrentUser(req);
-  if (!user) return fail("UNAUTHORIZED", 401);
+  const { acc, error } = await guardAction(req, "processes", "view");
+  if (error) return error;
   const defs = await db.processDefinition.findMany({ orderBy: { id: "desc" } });
-  const instances = await db.processInstance.findMany({
+  const instances = acc.isAdmin ? await db.processInstance.findMany({
     orderBy: { startedAt: "desc" },
     take: 100,
     include: {
       process: { select: { title: true, bpmnFile: true, steps: true } },
       stepLogs: { orderBy: { stepIdx: "asc" } },
     },
-  });
+  }) : [];
   return ok({
     definitions: defs.map((d) => ({ ...d, steps: JSON.parse(d.steps || "[]") })),
     instances: instances.map((i) => ({
@@ -56,8 +55,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const user = await getCurrentUser(req);
-  if (!user) return fail("UNAUTHORIZED", 401);
+  const { error } = await guardAdmin(req);
+  if (error) return error;
   const body = await req.json().catch(() => null);
   if (!body?.action) return fail("BAD_REQUEST");
 
@@ -109,19 +108,7 @@ export async function POST(req: NextRequest) {
       const existing = await db.processInstance.findUnique({
         where: { processId_refType_refId: { processId: pid, refType, refId } },
       });
-      if (existing) {
-        // شروع مجدد — پاک‌سازی لاگ‌های قبلی
-        await db.processStepLog.deleteMany({ where: { instanceId: existing.id } });
-        await db.processInstance.update({
-          where: { id: existing.id },
-          data: {
-            status: "در جریان", currentStep: 0, completedAt: null,
-            title: body.title ? String(body.title).slice(0, 120) : undefined,
-            stepLogs: { create: [{ stepIdx: 0, name: (JSON.parse(def.steps || "[]") as StepDef[])[0]?.name ?? "مرحلهٔ اول" }] },
-          },
-        });
-        return ok({ id: existing.id, restarted: true });
-      }
+      if (existing) return ok({ id: existing.id, restarted: false });
       const inst = await db.processInstance.create({
         data: {
           processId: pid, refType, refId,
@@ -139,6 +126,7 @@ export async function POST(req: NextRequest) {
         include: { process: true, stepLogs: true },
       });
       if (!inst) return fail("نمونهٔ اجرا یافت نشد", 404);
+      if (inst.status !== "در جریان") return fail("نمونهٔ اجرا در جریان نیست", 409);
       const steps = JSON.parse(inst.process.steps || "[]") as StepDef[];
       const cur = inst.stepLogs.find((l) => l.stepIdx === inst.currentStep && !l.exitedAt);
       const now = new Date();

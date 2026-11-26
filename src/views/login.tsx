@@ -1,7 +1,8 @@
 "use client";
 // صفحه ورود — طراحی دوپانلی مدرن
+import Image from "next/image";
 import * as React from "react";
-import { Flower2, UserRound, KeyRound, Loader2, ArrowLeft, Sparkles } from "lucide-react";
+import { UserRound, KeyRound, Loader2, ArrowLeft, Sparkles } from "lucide-react";
 import { BRAND } from "@/lib/brand";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -48,7 +49,7 @@ export function LoginView() {
         </div>
         <div className="relative flex items-center gap-3 text-white">
           <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/15 backdrop-blur">
-            <Flower2 className="h-6 w-6" />
+            <Image src="/rose-clinic.png" alt="" width={44} height={44} className="rounded-xl" />
           </span>
           <div>
             <p className="text-lg font-extrabold">{BRAND.name}</p>
@@ -81,7 +82,7 @@ export function LoginView() {
         <div className="w-full max-w-md">
           <div className="mb-8 flex flex-col items-center text-center lg:hidden">
             <span className="brand-gradient mb-3 flex h-14 w-14 items-center justify-center rounded-2xl text-white shadow-lg">
-              <Flower2 className="h-7 w-7" />
+              <Image src="/rose-clinic.png" alt="" width={48} height={48} className="rounded-xl" />
             </span>
             <p className="text-lg font-extrabold">{BRAND.name}</p>
           </div>

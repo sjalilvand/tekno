@@ -1,6 +1,7 @@
+import { readFormAnswers } from "@/lib/form-data";
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
-import { ok, fail, resolveAccess, eventScopeWhere } from "@/lib/server";
+import { ok, fail, resolveAccess, eventScopeWhere, hasModuleAccess } from "@/lib/server";
 import { buildRecommendations } from "@/lib/recommend";
 import { chainSpans } from "@/lib/monitoring";
 import { jDate } from "@/lib/jalali";
@@ -19,13 +20,11 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
 
   // مجوز (نسخهٔ ۶.۱۰): مدیر → همه؛ مدیر استان → متقاضیان استان؛ مدیر کلینیک → متقاضیان کلینیک؛
   // مشاور → فقط مراجعان خودش؛ سایر → فقط خودشان
-  const allowed =
-    acc.seeAllData ||
-    acc.uid === uid ||
-    (await db.event.findFirst({
+  const allowed = acc.uid === uid || (hasModuleAccess(acc, "cartable") && (
+    acc.seeAllData || await db.event.findFirst({
       where: { userId: uid, AND: [eventScopeWhere(acc)] },
       select: { id: true },
-    }));
+    })));
   if (!allowed) return fail("دسترسی به کارتابل این متقاضی برای شما باز نیست", 403);
 
   const person = await db.user.findUnique({
@@ -46,7 +45,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   let personNid = person.nid;
   if (!personNid || personNid === 0n) {
     const ev = await db.event.findFirst({
-      where: { userId: uid, nid: { not: 0 } },
+      where: { userId: uid, nid: { not: 0 }, AND: [eventScopeWhere(acc)] },
       orderBy: { id: "desc" },
       select: { nid: true },
     });
@@ -55,7 +54,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
 
   const events = await db.event.findMany({
     // دامنهٔ داده — مشاور/مدیر محدود فقط جلسات در محدودهٔ خودش را در پرونده می‌بیند
-    where: acc.seeAllData ? { userId: uid } : { userId: uid, AND: [eventScopeWhere(acc)] },
+    where: { userId: uid, AND: [eventScopeWhere(acc)] },
     orderBy: { startDate: "desc" },
     select: {
       id: true, trackingCode: true, status: true, isEms: true, isGroup: true,
@@ -78,25 +77,42 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     },
   });
 
+  const canReadClinical = acc.isAdmin || (hasModuleAccess(acc, "cartable") && (
+    acc.isCounselor || acc.scope.kind !== "self"
+  ));
+  if (!canReadClinical) {
+    for (const event of events) {
+      event.comments = [];
+      event.psychology = null;
+      event.neuroFeedback = [];
+      event.headMap = [];
+      event.medicines = [];
+      event.disorders = [];
+      event.ems = [];
+      event.rejectedComment = null;
+    }
+  }
+
   // اسناد و پیام‌ها و پیامک‌ها — سوابق اجرایی
   // هر بخش جداگانه در try/catch — خطا در یک بخش، کل پرونده را نمی‌شکند
   type FileRow = { id: number; name: string; uploadDateTime: Date };
-  type MsgRow = { id: number; fromUserId: number; toUserId: number; subject: string | null; text: string | null; timestamp: Date; isRead: boolean };
+  type MsgRow = { id: number; fromUserId: number; toUserId: number | null; subject: string | null; text: string | null; timestamp: Date; isRead: boolean };
   type SmsRow = { id: number; senderId: number | null; receiverId: number | null; message: string | null; createTime: Date; status: string | null };
   let files: FileRow[] = [];
   let messages: MsgRow[] = [];
   let sms: SmsRow[] = [];
-  try {
+  const canReadPersonalRecords = acc.uid === uid || acc.isAdmin;
+  if (canReadPersonalRecords && personNid !== 0n) try {
     files = await db.file.findMany({ where: { userNID: personNid }, orderBy: { uploadDateTime: "desc" }, take: 50 });
   } catch { /* بخش اسناد در دسترس نیست */ }
-  try {
+  if (canReadPersonalRecords) try {
     messages = await db.message.findMany({
       where: { OR: [{ fromUserId: uid }, { toUserId: uid }] },
       orderBy: { timestamp: "desc" }, take: 30,
       select: { id: true, fromUserId: true, toUserId: true, subject: true, text: true, timestamp: true, isRead: true },
     });
   } catch { /* بخش پیام‌ها در دسترس نیست */ }
-  try {
+  if (canReadPersonalRecords) try {
     sms = await db.sms.findMany({
       where: { OR: [{ senderId: uid }, { receiverId: uid }] },
       orderBy: { createTime: "desc" }, take: 30,
@@ -106,7 +122,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
 
   // پرسشنامه‌های پرشده برای این متقاضی (نسخهٔ ۶.۱۱)
   let questionnaireRows: { id: number; title: string; createdAt: Date; data: Record<string, string> }[] = [];
-  try {
+  if (canReadPersonalRecords) try {
     const subs = await db.formSubmission.findMany({
       where: { userId: uid },
       include: { form: { select: { title: true } } },
@@ -114,7 +130,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     });
     questionnaireRows = subs.map((s) => ({
       id: s.id, title: s.form.title, createdAt: s.createdAt,
-      data: JSON.parse(s.data || "{}") as Record<string, string>,
+      data: readFormAnswers(s.data),
     }));
   } catch { /* بخش پرسشنامه‌ها در دسترس نیست */ }
 
@@ -171,8 +187,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   });
 
   // تیک‌های هوشمند مرتبط با متقاضی
-  let checklists: { id: number; title: string; status: string; items: { id: number; title: string; done: boolean; auto: boolean }[]; template: { title: string } | null }[] = [];
-  try {
+  let checklists: { id: number; title: string | null; status: string; items: { id: number; title: string; done: boolean; auto: boolean }[]; template: { title: string } | null }[] = [];
+  if (canReadPersonalRecords) try {
     checklists = await db.checklistRun.findMany({
       where: { userId: uid },
       include: { items: true, template: { select: { title: true } } },

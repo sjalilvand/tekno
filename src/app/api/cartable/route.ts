@@ -22,7 +22,7 @@ export async function GET(req: NextRequest) {
     // کاربر عادی — فقط کارتابل شخصی
     const rows = await db.user.findMany({
       where: { id: acc.uid },
-      select: userSelect,
+      select: scopedUserSelect(eventScopeWhere(acc)),
     });
     return ok({ privileged: false, rows: rows.map(toRow) });
   }
@@ -46,7 +46,7 @@ export async function GET(req: NextRequest) {
     // فهرست همهٔ متقاضیان مجاز — جدیدترین‌ها اول
     const rows = await db.user.findMany({
       where: { AND: [scopeWhere, applicantOnly] },
-      select: userSelect,
+      select: scopedUserSelect(eventScopeWhere(acc)),
       orderBy: [{ signupDate: "desc" }],
       take: 60,
     });
@@ -69,7 +69,7 @@ export async function GET(req: NextRequest) {
         },
       ],
     },
-    select: userSelect,
+    select: scopedUserSelect(eventScopeWhere(acc)),
     take: 30,
   });
   return ok({ privileged: true, scoped, rows: rows.map(toRow) });
@@ -99,4 +99,8 @@ function toRow(u: UserRow) {
     confirmed: evs.filter((e) => e.status === "تایید نهایی").length,
     lastSession: last ? last.toISOString() : null,
   };
+}
+
+function scopedUserSelect(where: ReturnType<typeof eventScopeWhere>) {
+  return { ...userSelect, eventsAsClient: { ...userSelect.eventsAsClient, where } };
 }

@@ -2,6 +2,7 @@
 // پوسته اصلی اپلیکیشن — سایدبار RTL کشویی (جمع/باز شدن + آکاردئون گروه‌ها)
 // - دسکتاپ: دکمهٔ جمع/باز در هدر + ذخیرهٔ وضعیت
 // - موبایل: منوی کشویی با انیمیشن، بستن با Esc و کلیک روی پس‌زمینه
+import Image from "next/image";
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { useHashRoute, navigate } from "@/lib/client";
@@ -10,7 +11,7 @@ import {
   LayoutDashboard, BarChart3, CalendarCheck, Users2, CalendarClock, ArrowLeftRight,
   Inbox, Siren, Users, Building2, ShieldCheck, FileSignature, Target, Wallet, Receipt,
   MessageSquareText, Mail, CalendarHeart, ScrollText, LifeBuoy, Settings, BookOpen,
-  ChevronsLeft, ChevronDown, Moon, Sun, Bell, LogOut, UserRound, Menu, Flower2, Search, PlugZap,
+  ChevronsLeft, ChevronDown, Moon, Sun, Bell, LogOut, UserRound, Menu, Search, PlugZap,
   FileBarChart2, PanelRightClose, PanelRightOpen, X, Network, FolderOpen, ClipboardPlus, ListChecks, DatabaseBackup,
   BrainCircuit, Loader2, Map, ClipboardList, GraduationCap, Database,
 } from "lucide-react";
@@ -31,8 +32,9 @@ import { BRAND } from "@/lib/brand";
 
 export type MetaUser = {
   id: number; name: string; family: string; username: string; nid: number;
-  avatarColor: string | null; mobile: number; email?: string | null;
+  avatarColor: string | null; avatarPhoto?: string | null; mobile: number; email?: string | null;
   consultantLevel: number | null; bio?: string | null; roles: string[];
+  accountType?: "manager" | "counselor" | "applicant";
   permissions?: string[] | null;
   /** حالت نیابتی — مدیر وارد حساب کاربر دیگری شده است */
   acting?: { actorId: number; actorName: string } | null;
@@ -232,7 +234,7 @@ function Brand({ collapsed, onCloseMobile }: { collapsed: boolean; onCloseMobile
   return (
     <div className={cn("flex items-center gap-3 border-b px-4 py-4", collapsed && "justify-center px-2")}>
       <span className="brand-gradient flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-white shadow-md">
-        <Flower2 className="h-5 w-5" />
+        <Image src="/rose-clinic.png" alt="" width={36} height={36} className="rounded-xl" />
       </span>
       {!collapsed && (
         <div className="min-w-0 flex-1">
@@ -491,10 +493,12 @@ export function AppShell({
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button className="flex items-center gap-2.5 rounded-full border bg-card py-1 pl-3 pr-1.5 transition-shadow hover:shadow-md" aria-label="منوی کاربر">
-                  <NameAvatar name={user.name} family={user.family} color={user.avatarColor} size={32} />
+                  {user.avatarPhoto
+                    ? <Image unoptimized src={user.avatarPhoto} alt="" width={32} height={32} className="rounded-full object-cover" />
+                    : <NameAvatar name={user.name} family={user.family} color={user.avatarColor} size={32} />}
                   <span className="hidden text-right sm:block">
                     <span className="block text-xs font-bold leading-4">{user.name} {user.family}</span>
-                    <span className="block text-[10px] text-muted-foreground leading-4">{user.roles[0] ?? "کاربر"}</span>
+                    <span className="block text-[10px] text-muted-foreground leading-4">{user.accountType === "manager" ? "مدیر" : user.accountType === "counselor" ? "مشاور" : "متقاضی"}</span>
                   </span>
                 </button>
               </DropdownMenuTrigger>
@@ -549,7 +553,7 @@ export function AppShell({
                 </span>
                 <div>
                   <p className="text-base font-extrabold">دسترسی به این بخش مجاز نیست</p>
-                  <p className="mt-1 text-xs text-muted-foreground">برای دریافت دسترسی با مدیر سامانه تماس بگیرید — نقش فعلی شما: {user.roles[0] ?? "کاربر"}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">برای دریافت دسترسی با مدیر سامانه تماس بگیرید — نقش فعلی شما: {user.accountType === "manager" ? "مدیر" : user.accountType === "counselor" ? "مشاور" : "متقاضی"}</p>
                 </div>
                 <Button variant="outline" size="sm" onClick={() => navigate("dashboard")}>بازگشت به داشبورد</Button>
               </div>

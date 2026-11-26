@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 // =====================================================================
 //  موتور مانیتورینگ و شبیه‌سازی فرایند — نسخهٔ ۶.۱
 //  • زمان هر مرحله از مهر زمانی واقعی تاییدها استخراج می‌شود (نه حدس)
@@ -88,14 +89,14 @@ export type ChainStats = {
 };
 
 /** آمار مرحله‌به‌مرحلهٔ زنجیرهٔ تایید — کش ۵ دقیقه‌ای */
-export async function getChainStats(windowDays = 180): Promise<ChainStats> {
-  const key = `monitoring:chain:${windowDays}`;
+export async function getChainStats(windowDays = 180, scope: Prisma.EventWhereInput = {}): Promise<ChainStats> {
+  const key = `monitoring:chain:${windowDays}:${JSON.stringify(scope)}`;
   const hit = cacheGet<ChainStats>(key);
   if (hit) return hit;
 
   const since = new Date(Date.now() - windowDays * 86400000);
   const events = await db.event.findMany({
-    where: { startDate: { gte: since } },
+    where: { startDate: { gte: since }, AND: [scope] },
     select: SELECT_CHAIN,
     take: 20000,
   });
@@ -215,9 +216,9 @@ export type SimulationResult = {
 };
 
 /** شبیه‌سازی یک درخواست واقعی — زمان‌بندی مرحله‌ها از مهر زمانی تاییدها */
-export async function simulateEvent(eventId: number): Promise<SimulationResult | null> {
+export async function simulateEvent(eventId: number, scope: Prisma.EventWhereInput = {}): Promise<SimulationResult | null> {
   const ev = await db.event.findUnique({
-    where: { id: eventId },
+    where: { id: eventId, AND: [scope] },
     select: {
       ...SELECT_CHAIN, trackingCode: true, isEms: true,
       user: { select: { name: true, family: true } },

@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { ok, fail, resolveAccess, hashPassword } from "@/lib/server";
@@ -30,7 +31,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     db.consultantEducation.findMany({ where: { userId: uid } }),
     db.consultantCourse.findMany({ where: { userId: uid } }),
     db.log.findMany({ where: { userId: uid }, orderBy: { timestamp: "desc" }, take: 10 }),
-    db.session.findMany({ where: { userId: uid }, orderBy: { dateTime: "desc" }, take: 5 }),
+    db.session.findMany({ where: { userId: uid }, orderBy: { dateTime: "desc" }, take: 5, select: { id: true, ip: true, browser: true, dateTime: true } }),
   ]);
 
   const { passwordHash: _ph, ...safeUser } = target;
@@ -42,10 +43,11 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   if (!acc) return fail("UNAUTHORIZED", 401);
   const { id } = await ctx.params;
   const uid = Number(id);
-  const body = await req.json().catch(() => ({}));
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return fail("درخواست نامعتبر");
 
   // مسدودسازی/تایید/ویرایش کامل — فقط مدیر؛ ویرایش محدود پروفایل — خودِ کاربر
-  const adminOnlyKeys = ["blocked", "confirm", "username", "nid", "password", "roleId", "centerIds", "consultantLevel"];
+  const adminOnlyKeys = ["blocked", "confirm", "username", "nid", "password", "roleId", "centerIds", "consultantLevel", "provinceId"];
   const isSensitive = adminOnlyKeys.some((k) => body[k] !== undefined);
   if (!acc.isAdmin && (isSensitive || acc.uid !== uid))
     return fail("برای این تغییر باید مدیر سامانه باشید", 403);
@@ -58,7 +60,25 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   if (typeof body.confirm === "number") data.confirm = body.confirm;
   if (typeof body.name === "string" && body.name.trim()) data.name = body.name.trim();
   if (typeof body.family === "string" && body.family.trim()) data.family = body.family.trim();
-  if (typeof body.email === "string") data.email = body.email;
+  if (typeof body.email === "string") {
+    const email = body.email.trim();
+    if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return fail("ایمیل نامعتبر است");
+    data.email = email || null;
+  }
+  if (body.avatarPhoto === null) data.avatarPhoto = null;
+  else if (body.avatarPhoto !== undefined) {
+    const raw = typeof body.avatarPhoto === "string"
+      && body.avatarPhoto.length <= 2_800_000
+      && /^data:image\/(?:jpeg|png|webp);base64,([A-Za-z0-9+/]+=*)$/.exec(body.avatarPhoto);
+    if (!raw) return fail("تصویر JPEG، PNG یا WebP تا ۲ مگابایت انتخاب کنید");
+    try {
+      const image = await sharp(Buffer.from(raw[1], "base64"), { limitInputPixels: 20_000_000 })
+        .rotate().resize(256, 256, { fit: "cover" }).webp({ quality: 85 }).toBuffer();
+      data.avatarPhoto = `data:image/webp;base64,${image.toString("base64")}`;
+    } catch {
+      return fail("خواندن تصویر ممکن نشد");
+    }
+  }
   if (body.bio !== undefined) data.bio = body.bio ? String(body.bio).slice(0, 1000) : null;
   if (body.mobile) {
     const m = String(body.mobile).replace(/\D/g, "");

@@ -4,11 +4,11 @@
 // فقط SELECT — سقف ۵۰۰ ردیف — بدون امکان تغییر داده
 // =====================================================================
 import { NextRequest } from "next/server";
-import { ok, fail, guardAction } from "@/lib/server";
+import { ok, fail, guardAdmin } from "@/lib/server";
 import { runSelect } from "@/lib/ws/schema";
 
 export async function POST(req: NextRequest) {
-  const g = await guardAction(req, "webservices", "view", "وب‌سرویس‌ساز");
+  const g = await guardAdmin(req);
   if (g.error) return g.error;
   try {
     const { sql } = await req.json();

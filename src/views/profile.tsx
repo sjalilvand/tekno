@@ -1,10 +1,10 @@
 "use client";
 // پروفایل کاربر
 import * as React from "react";
-import { PageHeader, SectionCard, NameAvatar, StatusBadge } from "@/components/shared";
+import { PageHeader, SectionCard, NameAvatar } from "@/components/shared";
 import { faNum, faDigits, jDate, jDateTime } from "@/lib/jalali";
 import { api, useQuery } from "@/lib/client";
-import { UserRound, Save, ShieldCheck, KeyRound, Clock3, MonitorSmartphone } from "lucide-react";
+import { UserRound, Save, MonitorSmartphone } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -27,20 +27,44 @@ type ProfileProps = {
 export function ProfileView({ user, refreshMe }: ProfileProps) {
   const { toast } = useToast();
   const detail = useQuery<ProfileData>(() => api(`/api/users/${user.id}`), [user.id]);
-  const [form, setForm] = React.useState({ email: "", bio: "" });
-  const [loaded, setLoaded] = React.useState(false);
+  const [form, setForm] = React.useState({ email: "", bio: "", name: "", family: "" });
+  const [photo, setPhoto] = React.useState<string | null | undefined>();
+  const [saving, setSaving] = React.useState(false);
+  const [reading, setReading] = React.useState(false);
+  const avatar = photo === undefined ? detail.data?.user.avatarPhoto : photo;
+
+  const selectPhoto = async (file?: File) => {
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024 || !["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      toast({ title: "تصویر JPEG، PNG یا WebP تا ۲ مگابایت انتخاب کنید", variant: "destructive" });
+      return;
+    }
+    const reader = new FileReader();
+    setReading(true);
+    reader.onload = () => setPhoto(String(reader.result));
+    reader.onerror = () => toast({ title: "خواندن تصویر ممکن نشد", variant: "destructive" });
+    reader.onloadend = () => setReading(false);
+    reader.readAsDataURL(file);
+  };
 
   React.useEffect(() => {
-    if (detail.data && !loaded) {
-      setForm({ email: detail.data.user.email ?? "", bio: detail.data.user.bio ?? "" });
-      setLoaded(true);
-    }
-  }, [detail.data, loaded]);
+    if (!detail.data) return;
+    const { email, bio, name, family } = detail.data.user;
+    setForm({ email: email ?? "", bio: bio ?? "", name, family });
+  }, [detail.data]);
 
   const save = async () => {
-    await api(`/api/users/${user.id}`, { method: "PATCH", body: JSON.stringify(form) });
-    toast({ title: "پروفایل بروزرسانی شد" });
-    refreshMe();
+    setSaving(true);
+    try {
+      await api(`/api/users/${user.id}`, { method: "PATCH", body: JSON.stringify({ ...form, avatarPhoto: photo }) });
+      await Promise.all([detail.refetch(), refreshMe()]);
+      setPhoto(undefined);
+      toast({ title: "پروفایل به‌روزرسانی شد" });
+    } catch (error) {
+      toast({ title: (error as Error).message, variant: "destructive" });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -50,7 +74,15 @@ export function ProfileView({ user, refreshMe }: ProfileProps) {
       <div className="grid gap-4 lg:grid-cols-3">
         <SectionCard className="lg:col-span-1">
           <div className="flex flex-col items-center pb-4 text-center">
-            <NameAvatar name={user.name} family={user.family} color={user.avatarColor} size={84} />
+            {avatar ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={avatar} alt="تصویر پروفایل" className="h-[84px] w-[84px] rounded-full object-cover" />
+            ) : <NameAvatar name={user.name} family={user.family} color={user.avatarColor} size={84} />}
+            <Input aria-label="انتخاب عکس پروفایل" type="file" accept="image/png,image/jpeg,image/webp" className="mt-3 max-w-64 text-xs" disabled={saving || reading} onChange={(event) => {
+              void selectPhoto(event.target.files?.[0]);
+              event.target.value = "";
+            }} />
+            {avatar && <Button variant="ghost" size="sm" disabled={saving || reading} onClick={() => setPhoto(null)}>حذف تصویر</Button>}
             <p className="mt-3.5 text-lg font-extrabold">{user.name} {user.family}</p>
             <p className="text-xs tabular-nums text-muted-foreground" dir="ltr">{user.username}</p>
             <div className="mt-3 flex flex-wrap justify-center gap-1.5">
@@ -75,8 +107,16 @@ export function ProfileView({ user, refreshMe }: ProfileProps) {
         </SectionCard>
 
         <div className="space-y-4 lg:col-span-2">
-          <SectionCard title="ویرایش اطلاعات تماس">
+          <SectionCard title="ویرایش مشخصات">
             <div className="grid gap-3.5 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="profile-name" className="text-xs">نام</Label>
+                <Input id="profile-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} maxLength={120} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="profile-family" className="text-xs">نام خانوادگی</Label>
+                <Input id="profile-family" value={form.family} onChange={(e) => setForm({ ...form, family: e.target.value })} maxLength={120} />
+              </div>
               <div className="space-y-1.5">
                 <Label className="text-xs">ایمیل</Label>
                 <Input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="h-9 text-xs" dir="ltr" />
@@ -86,7 +126,7 @@ export function ProfileView({ user, refreshMe }: ProfileProps) {
                 <Input value={form.bio} onChange={(e) => setForm({ ...form, bio: e.target.value })} className="h-9 text-xs" />
               </div>
             </div>
-            <Button size="sm" className="mt-4 gap-1.5" onClick={save}>
+            <Button size="sm" className="mt-4 gap-1.5" onClick={save} disabled={!detail.data || saving || reading || !form.name.trim() || !form.family.trim()}>
               <Save className="h-3.5 w-3.5" /> ذخیره تغییرات
             </Button>
           </SectionCard>
@@ -130,7 +170,7 @@ export function ProfileView({ user, refreshMe }: ProfileProps) {
 
 type ProfileData = {
   user: {
-    id: number; nid: number; mobile: number; father: string | null; birthday: string | null;
+    id: number; name: string; family: string; avatarPhoto: string | null; nid: number; mobile: number; father: string | null; birthday: string | null;
     signupDate: string; lastLogin: string | null; email: string | null; bio: string | null;
     consultantLevel: number | null;
   };

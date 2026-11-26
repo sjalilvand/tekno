@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
-import { getCurrentUser, ok, fail } from "@/lib/server";
-import { askAssistant, welcome, scopeForUser, type ChatPayload, type ChatUser } from "@/lib/assistant";
+import { resolveAccess, ok, fail } from "@/lib/server";
+import { askAssistant, welcome, scopeForUser, countAcute, type ChatPayload, type ChatUser } from "@/lib/assistant";
 
 // =====================================================================
 // چت آنلاین هوشمند — گوشهٔ پایین سامانه
@@ -11,61 +12,49 @@ import { askAssistant, welcome, scopeForUser, type ChatPayload, type ChatUser } 
 // تاریخچه در جدول ChatMessages ذخیره می‌شود تا گفتگو بین ورودها ادامه یابد.
 // =====================================================================
 
-type SessionUser = NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>;
+type SessionUser = NonNullable<Awaited<ReturnType<typeof resolveAccess>>>;
 
-function toChatUser(u: SessionUser): ChatUser {
+function toChatUser({ user: u }: SessionUser): ChatUser {
   return { id: u.id, name: u.name, family: u.family, username: u.username, provinceId: u.provinceId, mobile: u.mobile };
 }
 
+function historyScope(user: SessionUser) {
+  const access = { scope: user.scope, counselor: user.isCounselor, permissions: [...(user.perms ?? [])].sort() };
+  return createHash("sha256").update(JSON.stringify(access)).digest("hex");
+}
+
 export async function GET(req: NextRequest) {
-  const user = await getCurrentUser(req);
+  const user = await resolveAccess(req);
   if (!user) return fail("UNAUTHORIZED", 401);
   const chatUser = toChatUser(user);
   const history = req.nextUrl.searchParams.get("history");
 
   if (history) {
     const rows = await db.chatMessage.findMany({
-      where: { userId: user.id },
+      where: { userId: user.uid },
       orderBy: { createdAt: "desc" },
       take: 40,
     });
-    const messages = rows.reverse().map((r) => ({
-      id: r.id, role: r.role, text: r.text,
-      payload: r.payload ? safeParse(r.payload) : undefined,
-      createdAt: r.createdAt,
-    }));
+    const fingerprint = historyScope(user);
+    const messages = rows.reverse().flatMap((row) => {
+      const saved = row.payload ? safeParse(row.payload) : undefined;
+      if (saved?.access !== fingerprint) return [];
+      return [{ id: row.id, role: row.role, text: row.text, payload: saved.data, createdAt: row.createdAt }];
+    });
     return ok({ messages });
   }
 
-  const scope = await scopeForUser(chatUser);
+  const scope = scopeForUser(user);
   const w = await welcome(chatUser, scope);
-  return ok({ scope: scope.kind, acuteUnread: await countOpenAcute(scope), reply: w });
+  return ok({ scope: scope.kind, acuteUnread: await countAcute(scope), reply: w });
 }
 
-async function countOpenAcute(scope: { kind: string; userId: number }): Promise<number> {
-  try {
-    const rows = await db.eventsEms.findMany({
-      where: { severity: "بالا", hadPaymentStatus: "در انتظار بررسی" },
-      select: { event: { select: { userId: true, acceptorId: true, centerAdminId: true } } },
-      take: 100,
-    });
-    return rows.filter((r) => {
-      if (scope.kind === "all") return true;
-      if (scope.kind === "center") return r.event.centerAdminId === scope.userId;
-      if (scope.kind === "consultant") return r.event.acceptorId === scope.userId;
-      return r.event.userId === scope.userId;
-    }).length;
-  } catch {
-    return 0;
-  }
-}
-
-function safeParse(s: string): ChatPayload | undefined {
+function safeParse(s: string): { access: string; data?: ChatPayload } | undefined {
   try { return JSON.parse(s); } catch { return undefined; }
 }
 
 export async function POST(req: NextRequest) {
-  const user = await getCurrentUser(req);
+  const user = await resolveAccess(req);
   if (!user) return fail("UNAUTHORIZED", 401);
   let body: { message?: string };
   try { body = await req.json(); } catch { return fail("BAD_REQUEST"); }
@@ -73,16 +62,16 @@ export async function POST(req: NextRequest) {
   if (!message) return fail("متن پرسش خالی است");
 
   const chatUser = toChatUser(user);
-  const reply = await askAssistant(message, chatUser);
+  const reply = await askAssistant(message, chatUser, scopeForUser(user));
 
   // ذخیرهٔ گفتگو (بی‌صدا — خطای ذخیره نباید پاسخ را ببندد)
   try {
-    await db.chatMessage.create({ data: { userId: user.id, role: "user", text: message } });
-    await db.chatMessage.create({
-      data: {
-        userId: user.id, role: "assistant", text: reply.text,
-        payload: reply.payload ? JSON.stringify(reply.payload) : null,
-      },
+    const access = historyScope(user);
+    await db.chatMessage.createMany({
+      data: [
+        { userId: user.uid, role: "user", text: message, payload: JSON.stringify({ access }) },
+        { userId: user.uid, role: "assistant", text: reply.text, payload: JSON.stringify({ access, data: reply.payload }) },
+      ],
     });
   } catch (e) {
     console.error("[chat] save failed:", (e as Error).message);
@@ -91,10 +80,10 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const user = await getCurrentUser(req);
+  const user = await resolveAccess(req);
   if (!user) return fail("UNAUTHORIZED", 401);
   const chatUser = toChatUser(user);
-  await db.chatMessage.deleteMany({ where: { userId: user.id } });
-  const scope = await scopeForUser(chatUser);
+  await db.chatMessage.deleteMany({ where: { userId: user.uid } });
+  const scope = scopeForUser(user);
   return ok({ reply: await welcome(chatUser, scope) });
 }

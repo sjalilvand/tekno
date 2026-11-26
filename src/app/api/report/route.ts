@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { ok, fail, resolveAccess, eventScopeWhere, eventScopeSql, clientScopeWhere, clientScopeSql, type AccessInfo } from "@/lib/server";
+import { ok, fail, resolveAccess, hasModuleAccess, eventScopeWhere, eventScopeSql, clientScopeWhere, clientScopeSql, type AccessInfo } from "@/lib/server";
 import { monthLabel } from "@/lib/jalali";
 import { normalizeDateInput } from "@/lib/jdate";
 import { rawRows, sqlLocalDate, num } from "@/lib/analytics";
@@ -67,6 +67,8 @@ export async function POST(req: NextRequest) {
   const acc = await resolveAccess(req);
   if (!acc) return fail("UNAUTHORIZED", 401);
 
+  if (!hasModuleAccess(acc, "reports")) return fail("دسترسی به گزارش‌ساز مجاز نیست", 403);
+
   let body: ReportBody;
   try {
     body = await req.json();
@@ -74,19 +76,35 @@ export async function POST(req: NextRequest) {
     return fail("BAD_REQUEST");
   }
 
+  if (!body || typeof body !== "object" || Array.isArray(body)) return fail("درخواست نامعتبر");
   const dataset = String(body.dataset ?? "events");
+  const datasetModules: Record<string, string> = {
+    finance: "finance", users: "users", reserves: "reserves", referrals: "referrals",
+    sms: "sms", ems: "ems", "group-events": "group-events", logs: "logs",
+    taxes: "tax", budgets: "budgets", "reserve-requests": "referral-requests",
+  };
+  const datasetModule = datasetModules[dataset];
+  if (datasetModule && !hasModuleAccess(acc, datasetModule)) return fail("دسترسی به داده‌های این گزارش مجاز نیست", 403);
+  if (!acc.seeAllData && (dataset === "logs" || dataset === "sms") && acc.scope.kind !== "self") {
+    return fail("این گزارش برای دامنهٔ جاری در دسترس نیست", 403);
+  }
   const mode = body.mode === "summary" ? "summary" : "detail";
   const format = body.format === "csv" ? "csv" : body.format === "xlsx" ? "xlsx" : "json";
   const filters = body.filters ?? {};
   const sortDir: SortDir = body.sort?.dir === "asc" ? "asc" : "desc";
-  const page = Math.max(1, Number(body.page ?? 1));
-  const pageSize = Math.min(100, Math.max(5, Number(body.pageSize ?? 20)));
+  const page = Number(body.page ?? 1);
+  const requestedSize = Number(body.pageSize ?? 20);
+  if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000 || !Number.isSafeInteger(requestedSize)) {
+    return fail("صفحه‌بندی نامعتبر است");
+  }
+  const pageSize = Math.min(100, Math.max(5, requestedSize));
 
   const serviceId = num2(filters.serviceId);
   const centerId = num2(filters.centerId);
   const fromDate = dateFrom(filters.from);
   const toDate = dateTo(filters.to);
-  const q = String(filters.q ?? "").trim();
+  if (fromDate && toDate && fromDate > toDate) return fail("تاریخ شروع باید پیش از تاریخ پایان باشد");
+  const q = String(filters.q ?? "").trim().slice(0, 200);
 
   try {
     const ctx0 = { acc } as const;

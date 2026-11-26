@@ -134,6 +134,7 @@ model User {
   blocked        Boolean   @default(false)
   checked        Boolean   @default(false)
   avatarColor    String?   // رنگ آواتار تولیدشده
+  avatarPhoto    String?
   consultantLevel Int?     // سطح ۱ تا ۵ برای مشاوران
   bio            String?
 

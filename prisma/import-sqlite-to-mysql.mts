@@ -42,7 +42,7 @@ function parseArgs() {
 const args = parseArgs();
 const SOURCE = String(args.source ?? "");
 const MYSQL_URL = String(args.mysql ?? process.env.MYSQL_URL ?? process.env.DATABASE_URL_MYSQL ?? "");
-const MODE = args.mode === "truncate" ? "truncate" : "append";
+const MODE = args.mode === "truncate" ? "truncate" : args.mode === "merge" ? "merge" : "append";
 const BATCH = Math.max(50, Math.min(Number(args.batch ?? 500), 5000));
 const DRY_RUN = Boolean(args["dry-run"]);
 const RESUME = Boolean(args.resume);
@@ -229,6 +229,11 @@ if (!DRY_RUN) {
     multipleStatements: false,
     connectTimeout: 20_000,
   });
+  const [[lock]] = await conn.query("SELECT GET_LOCK(CONCAT('tekno-import-', SHA1(DATABASE())), 0) AS acquired");
+  if (Number(lock.acquired) !== 1) {
+    await conn.end();
+    throw new Error("انتقال دیگری برای این پایگاه داده در حال اجراست");
+  }
   await conn.query("SET SESSION FOREIGN_KEY_CHECKS=0");
   await conn.query("SET SESSION sql_mode='NO_ENGINE_SUBSTITUTION'");
   await conn.query("SET NAMES utf8mb4");
@@ -236,7 +241,7 @@ if (!DRY_RUN) {
 }
 
 // --------------------------- وضعیت انتقال ---------------------------
-const statusFile = path.join(path.dirname(SOURCE), "import_status.json");
+const statusFile = typeof args["status-file"] === "string" ? args["status-file"] : path.join(path.dirname(SOURCE), "import_status.json");
 type StatusMap = Record<string, any>;
 let status: StatusMap = {};
 if (fs.existsSync(statusFile)) {
@@ -361,8 +366,18 @@ for (const p of plan) {
     // ON DUPLICATE KEY UPDATE id=id → اجرای مجدد امن است؛ ردیف تکراری فقط بی‌اثر به‌روزرسانی می‌شود
     // (در برخورد با کلید یکتای باقی‌مانده کل جدول شکست نمی‌خورد)
     const hasId = cols.some((c) => c.target === "id");
-    const onDup = MODE === "truncate" && hasId ? ` ON DUPLICATE KEY UPDATE ${bt("id")}=${bt("id")}` : "";
-    const insertSql = `INSERT ${MODE === "append" ? "IGNORE " : ""}INTO ${bt(table)} (${cols.map((c) => bt(c.target)).join(", ")}) VALUES ?${onDup}`;
+    const key = bt("id");
+    const preserve = new Set(table === "Users" ? ["username", "passwordHash", "lastChangePass", "blocked", "confirm", "provinceId"] : []);
+    const updates = MODE === "merge" && hasId
+      ? cols.filter((c) => c.target !== "id" && !preserve.has(c.target)).map(({ target }) => {
+          const column = bt(target);
+          return `${column}=IF(${key}=VALUES(${key}), VALUES(${column}), ${column})`;
+        })
+      : [];
+    const onDup = hasId && MODE !== "append"
+      ? ` ON DUPLICATE KEY UPDATE ${[...updates, `${key}=${key}`].join(", ")}`
+      : "";
+    const insertSql = `INSERT ${MODE === "append" || (MODE === "merge" && !hasId) ? "IGNORE " : ""}INTO ${bt(table)} (${cols.map((c) => bt(c.target)).join(", ")}) VALUES ?${onDup}`;
 
     if (count === 0) {
       status[table] = { rows: 0, done: true, ts: new Date().toISOString() };
@@ -438,3 +453,5 @@ main().catch((e) => {
   console.error("خطای غیرمنتظره:", e?.message ?? e);
   process.exit(1);
 });
+
+if (typeof args["status-file"] === "string" && (failed.length || grandBad)) process.exitCode = 1;
